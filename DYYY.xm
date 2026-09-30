@@ -1806,7 +1806,7 @@ if (!DYYYGetBool(@"DYYYEnablee")) {
         } else if (currentText.length > 0) {
             lbl.text = [NSString stringWithFormat:@"%@  IP属地：%@", currentText, location];
         }
-
+[DYYYUtils showToast:lbl.text];
         [DYYYUtils applyColorSettingsToLabel:lbl colorHexString:labelColorHex];
     };
 
