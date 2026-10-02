@@ -1812,6 +1812,8 @@ if (!DYYYGetBool(@"DYYYEnablee")) {
 
     if (cityCode.length == 0 && regionCode.length == 0) {
         updateLabelWithLocation(label, @"未知地区");
+
+    [DYYYUtils showToast:@"CALL-1 未知地区"];
         return label;
     }
 
@@ -1820,7 +1822,8 @@ if (!DYYYGetBool(@"DYYYEnablee")) {
     NSString *cachedLocation = [locationCache objectForKey:cacheKey];
     if (cachedLocation) {
         updateLabelWithLocation(label, cachedLocation);
-
+[DYYYUtils showToast:
+        [NSString stringWithFormat:@"CALL-2 缓存: %@", cachedLocation]];
         NSString *ipScaleValue = [[NSUserDefaults standardUserDefaults] objectForKey:@"DYYYNicknameScale"];
         if (ipScaleValue.length > 0) {
             UIFont *originalFont = label.font;
@@ -1880,6 +1883,8 @@ if (!DYYYGetBool(@"DYYYEnablee")) {
                     if (apiLocation) {
                         [locationCache setObject:apiLocation forKey:cacheKey];
                         updateLabelWithLocation(label, apiLocation);
+[DYYYUtils showToast:
+        [NSString stringWithFormat:@"CALL-3 API: %@", apiLocation]];
                     }
                 });
             }];
@@ -1900,6 +1905,8 @@ if (!DYYYGetBool(@"DYYYEnablee")) {
 
     [locationCache setObject:displayLocation forKey:cacheKey];
     updateLabelWithLocation(label, displayLocation);
+[DYYYUtils showToast:
+    [NSString stringWithFormat:@"CALL-4 本地: %@", displayLocation]];
 
     NSString *ipScaleValue = [[NSUserDefaults standardUserDefaults] objectForKey:@"DYYYNicknameScale"];
     if (ipScaleValue.length > 0) {
@@ -1912,7 +1919,7 @@ if (!DYYYGetBool(@"DYYYEnablee")) {
         }
         label.font = originalFont;
     }
-[DYYYUtils showToast:label.text];
+//[DYYYUtils showToast:label.text];
     return label;
 }
 
