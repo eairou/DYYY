@@ -781,11 +781,8 @@ albumDescription:(NSString *)albumDescription
         return [formatter stringFromDate:object];
     }
     if ([object isKindOfClass:NSData.class]) {
-        NSData *data = object;
-        if (data.length <= 5 * 1024 * 1024) {
-            return @{@"_class" : @"NSData", @"length" : @(data.length), @"base64" : [data base64EncodedStringWithOptions:0]};
-        }
-        return @{@"_class" : @"NSData", @"length" : @(data.length), @"base64" : @"数据过大已省略"};
+        // mycode 二进制只记长度，内容写进 JSON 会膨胀数 MB 且不是 aweme 数据字段
+        return @{@"_class" : @"NSData", @"length" : @([(NSData *)object length])};
     }
     if ([object isKindOfClass:NSValue.class]) {
         return @{@"_class" : NSStringFromClass([object class]), @"value" : [object description] ?: @""};
@@ -796,7 +793,8 @@ albumDescription:(NSString *)albumDescription
 
     NSValue *pointer = [NSValue valueWithPointer:(__bridge const void *)object];
     if ([visited containsObject:pointer]) {
-        return @{@"_class" : NSStringFromClass([object class]), @"_cycle" : @YES};
+        // mycode 同一对象只展开一次，后续出现标引用，避免共享子对象重复膨胀
+        return @{@"_class" : NSStringFromClass([object class]), @"_ref" : @"已在首次出现处展开"};
     }
     [visited addObject:pointer];
 
@@ -810,8 +808,10 @@ albumDescription:(NSString *)albumDescription
     } else if ([object isKindOfClass:NSDictionary.class]) {
         NSMutableDictionary *dictionary = [NSMutableDictionary dictionary];
         for (id key in object) {
+            id value = ((NSDictionary *)object)[key];
+            if (!value || value == NSNull.null) continue;
             NSString *keyString = [key isKindOfClass:NSString.class] ? key : [key description];
-            dictionary[keyString ?: @""] = [self jsonValueForModelObject:((NSDictionary *)object)[key] depth:depth + 1 visited:visited];
+            dictionary[keyString ?: @""] = [self jsonValueForModelObject:value depth:depth + 1 visited:visited];
         }
         result = dictionary;
     } else if ([object isKindOfClass:UIResponder.class]) {
@@ -832,7 +832,8 @@ albumDescription:(NSString *)albumDescription
                 [seenKeys addObject:name];
                 @try {
                     id value = [object valueForKey:name];
-                    dictionary[name] = [self jsonValueForModelObject:value depth:depth + 1 visited:visited];
+                    // mycode 空字段不写，和 Gson 默认一致
+                    if (value) dictionary[name] = [self jsonValueForModelObject:value depth:depth + 1 visited:visited];
                 } @catch (NSException *exception) {
                     dictionary[name] = @{@"_error" : exception.name ?: @"读取失败"};
                 }
@@ -859,7 +860,7 @@ albumDescription:(NSString *)albumDescription
                     }
                 }
                 if (readOK) {
-                    dictionary[key] = [self jsonValueForModelObject:value depth:depth + 1 visited:visited];
+                    if (value) dictionary[key] = [self jsonValueForModelObject:value depth:depth + 1 visited:visited];
                 } else {
                     dictionary[key] = @{@"_error" : @"读取失败", @"_type" : type ? @(type) : @""};
                 }
@@ -870,7 +871,6 @@ albumDescription:(NSString *)albumDescription
         result = dictionary;
     }
 
-    [visited removeObject:pointer];
     return result;
 }
 
