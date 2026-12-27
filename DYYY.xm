@@ -63,6 +63,50 @@ static BOOL DYYYHideStatusBarForKey(NSString *key) {
     return [defaults boolForKey:@"DYYYHideStatusbar"];
 }
 
+// mycode 解析评论透明度输入，空或越界视为未设置，保持上游默认
+static BOOL DYYYCommentTransparencyValue(NSString *key, CGFloat *outValue) {
+    id value = [[NSUserDefaults standardUserDefaults] objectForKey:key];
+    if ((![value isKindOfClass:[NSString class]] && ![value isKindOfClass:[NSNumber class]]) ||
+        ([value isKindOfClass:[NSString class]] && [(NSString *)value length] == 0)) {
+        return NO;
+    }
+    CGFloat alpha = [value floatValue];
+    if (alpha < 0.0 || alpha > 1.0) {
+        return NO;
+    }
+    if (outValue) {
+        *outValue = alpha < 0.011 ? 0.011 : alpha;
+    }
+    return YES;
+}
+
+// mycode 评论区主背景容器判定：内层控制器下含集合视图的那层
+static BOOL DYYYIsCommentMainBackgroundView(UIView *view) {
+    if (view.subviews.count == 0) {
+        return NO;
+    }
+    BOOL hasCollectionView = NO;
+    for (UIView *subview in view.subviews) {
+        if ([subview isKindOfClass:[UICollectionView class]]) {
+            hasCollectionView = YES;
+            break;
+        }
+    }
+    if (!hasCollectionView) {
+        return NO;
+    }
+    static Class innerClass = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+      innerClass = NSClassFromString(@"AWECommentPanelContainerSwiftImpl.CommentContainerInnerViewController");
+    });
+    if (!innerClass) {
+        return NO;
+    }
+    UIViewController *vc = [DYYYUtils firstAvailableViewControllerFromView:view];
+    return [vc isKindOfClass:innerClass];
+}
+
 static void updateGlobalTransparencyCache() {
     NSString *transparentValue = DYYYGetString(kDYYYGlobalTransparencyKey);
     if (transparentValue.length > 0) {
@@ -11043,19 +11087,32 @@ static Class tabBarButtonClass = nil;
     [DYYYFullscreenCoordinator commentController:self visible:YES];
     [DYYYFloatingButtonCoordinator commentController:self visible:YES];
 
-    if (!DYYYGetBool(@"DYYYEnableCommentBlur"))
+    // mycode 毛玻璃、去底色、隐藏横线任一开启才处理输入区，三者都关与上游一致
+    BOOL enableBlur = DYYYGetBool(@"DYYYEnableCommentBlur");
+    BOOL enableClearInput = DYYYGetBool(@"DYYYEnablec");
+    BOOL enableHideLine = DYYYGetBool(@"DYYYEnabled");
+    if (!enableBlur && !enableClearInput && !enableHideLine)
         return;
+    CGFloat inputTransparency = 0;
+    BOOL hasInputTransparency = DYYYCommentTransparencyValue(@"DYYYtestinput4", &inputTransparency);
 
     Class containerViewClass = NSClassFromString(@"AWECommentInputViewSwiftImpl.CommentInputContainerView");
     NSArray<UIView *> *containerViews = [DYYYUtils findAllSubviewsOfClass:containerViewClass inContainer:self.view];
     for (UIView *containerView in containerViews) {
         for (UIView *subview in containerView.subviews) {
-            if (subview.hidden == NO && subview.backgroundColor && CGColorGetAlpha(subview.backgroundColor.CGColor) == 1) {
-                float userTransparency = [[[NSUserDefaults standardUserDefaults] objectForKey:@"DYYYCommentBlurTransparent"] floatValue];
-                if (userTransparency <= 0 || userTransparency > 1) {
-                    userTransparency = 0.8;
+            if (subview.hidden == NO && subview.backgroundColor &&
+                (CGColorGetAlpha(subview.backgroundColor.CGColor) == 1 ||
+                 (enableClearInput && CGColorGetAlpha(subview.backgroundColor.CGColor) > 0.95))) {
+                if (enableClearInput) {
+                    // mycode 去底色路：直接隐藏不透明子视图，不加毛玻璃
+                    subview.hidden = YES;
+                } else if (enableBlur) {
+                    float userTransparency = [[[NSUserDefaults standardUserDefaults] objectForKey:@"DYYYCommentBlurTransparent"] floatValue];
+                    if (userTransparency <= 0 || userTransparency > 1) {
+                        userTransparency = 0.8;
+                    }
+                    [DYYYUtils applyBlurEffectToView:subview transparency:userTransparency blurViewTag:999];
                 }
-                [DYYYUtils applyBlurEffectToView:subview transparency:userTransparency blurViewTag:999];
             }
         }
     }
@@ -11071,11 +11128,32 @@ static Class tabBarButtonClass = nil;
             }
         }
 
-        [DYYYCommentBlurCoordinator layoutDanmuBackground:middleContainer controller:self enabled:containsDanmu];
+        if (enableBlur) {
+            [DYYYCommentBlurCoordinator layoutDanmuBackground:middleContainer controller:self enabled:containsDanmu];
+        }
         if (!containsDanmu) {
             for (UIView *subview in middleContainer.subviews) {
-                if (subview.hidden == NO && subview.backgroundColor && CGColorGetAlpha(subview.backgroundColor.CGColor) == 1) {
-                    [DYYYUtils applyBlurEffectToView:subview transparency:0.2f blurViewTag:999];
+                if (subview.hidden || !subview.backgroundColor) {
+                    continue;
+                }
+                CGFloat backgroundAlpha = CGColorGetAlpha(subview.backgroundColor.CGColor);
+                // mycode 输入栏横线靠低透明度底色识别，单独开启也生效
+                if (enableHideLine && ((backgroundAlpha > 0.07 && backgroundAlpha < 0.08) || (backgroundAlpha > 0.1 && backgroundAlpha < 0.2))) {
+                    subview.hidden = YES;
+                    continue;
+                }
+                if (backgroundAlpha == 1 || (enableClearInput && backgroundAlpha > 0.95)) {
+                    if (enableClearInput) {
+                        // mycode 去底色路：只改底色透明度，输入框填了用填的值，没填沿用旧版默认
+                        CGFloat targetAlpha = hasInputTransparency ? inputTransparency : 0.8;
+                        if (fabs(backgroundAlpha - targetAlpha) > 0.001) {
+                            subview.backgroundColor = [subview.backgroundColor colorWithAlphaComponent:targetAlpha];
+                        }
+                    } else if (enableBlur) {
+                        // mycode 输入区透明度填了才覆盖上游默认，没填保持上游数值
+                        float targetTransparency = hasInputTransparency ? (float)inputTransparency : 0.2f;
+                        [DYYYUtils applyBlurEffectToView:subview transparency:targetTransparency blurViewTag:999];
+                    }
                 }
             }
         }
@@ -11091,6 +11169,21 @@ static Class tabBarButtonClass = nil;
     %orig;
     [DYYYCommentBlurCoordinator layoutListView:self];
 
+    // mycode 评论列表填满底部，关掉时列表尺寸与上游一致
+    if (!DYYYGetBool(@"DYYYEnableb")) {
+        return;
+    }
+    UICollectionView *collectionView = (UICollectionView *)self;
+    UIView *superview = collectionView.superview;
+    CGRect targetFrame = superview.bounds;
+    if (!superview || CGSizeEqualToSize(targetFrame.size, CGSizeZero) || CGRectEqualToRect(collectionView.frame, targetFrame)) {
+        return;
+    }
+    collectionView.frame = targetFrame;
+    UIEdgeInsets inset = collectionView.contentInset;
+    inset.bottom = 166.0;
+    collectionView.contentInset = inset;
+    collectionView.scrollIndicatorInsets = inset;
 }
 
 %end
@@ -11163,7 +11256,26 @@ static Class tabBarButtonClass = nil;
         }
     }
 
+    // mycode 评论背景透明度底色路，输入为空直接走上游
+    CGFloat commentAlpha = 0;
+    // mycode 原底色已透明时不改写，避免把毛玻璃协调器清掉的背景重新染黑
+    if (backgroundColor && CGColorGetAlpha(backgroundColor.CGColor) > 0 &&
+        DYYYCommentTransparencyValue(@"DYYYtestinput1", &commentAlpha) && DYYYIsCommentMainBackgroundView(self)) {
+        %orig([backgroundColor colorWithAlphaComponent:commentAlpha]);
+        return;
+    }
+
     %orig(backgroundColor);
+}
+
+// mycode 评论背景透明度视图路，输入为空直接走上游
+- (void)setAlpha:(CGFloat)alpha {
+    CGFloat commentAlpha = 0;
+    if (DYYYCommentTransparencyValue(@"DYYYtestinput2", &commentAlpha) && DYYYIsCommentMainBackgroundView(self)) {
+        %orig(commentAlpha);
+        return;
+    }
+    %orig(alpha);
 }
 
 - (void)layoutSubviews {
@@ -11179,7 +11291,8 @@ static Class tabBarButtonClass = nil;
         }
     }
 
-    if (DYYYGetBool(@"DYYYEnableFullScreen") || DYYYGetBool(@"DYYYEnableCommentBlur")) {
+    // mycode 评论打开隐藏黑背景可单独开启，上游全屏与毛玻璃触发条件保留
+    if (DYYYGetBool(@"DYYYEnableFullScreen") || DYYYGetBool(@"DYYYEnableCommentBlur") || DYYYGetBool(@"DYYYEnablea")) {
         UIViewController *vc = nil;
         for (UIView *subview in self.subviews) {
             if (subview.hidden || !subview.backgroundColor || !CGColorEqualToColor(subview.backgroundColor.CGColor, UIColor.blackColor.CGColor)) continue;
@@ -11187,6 +11300,18 @@ static Class tabBarButtonClass = nil;
             if (![vc isKindOfClass:%c(AWEPlayInteractionViewController)]) break;
             subview.hidden = YES;
         }
+    }
+
+    // mycode 评论背景透明度强制路，布局时压住宿主赋值，输入为空不处理
+    CGFloat commentAlpha = 0;
+    if (DYYYCommentTransparencyValue(@"DYYYtestinput3", &commentAlpha) && DYYYIsCommentMainBackgroundView(self)) {
+        if (fabs(self.alpha - commentAlpha) > 0.001) {
+            self.alpha = commentAlpha;
+        }
+        if (fabs(self.layer.opacity - commentAlpha) > 0.001) {
+            self.layer.opacity = commentAlpha;
+        }
+        self.clipsToBounds = NO;
     }
 }
 
