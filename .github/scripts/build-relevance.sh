@@ -8,7 +8,8 @@ is_direct_build_path() {
     local path=$1
 
     case "$path" in
-        DYYY.plist|control|Resources/*|layout/*)
+        # mycode: 构建配置变更也要跑一轮构建验证
+        DYYY.plist|control|Resources/*|layout/*|.github/workflows/build.yml)
             return 0
             ;;
     esac
