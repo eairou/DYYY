@@ -137,24 +137,9 @@
         downloadViewModel.duxIconName = @"ic_boxarrowdownhigh_outlined";
         downloadViewModel.describeString = @"保存视频";
         downloadViewModel.action = ^{
-          AWEAwemeModel *awemeModel = self.awemeModel;
-          AWEVideoModel *videoModel = awemeModel.video;
-          AWEMusicModel *musicModel = awemeModel.music;
-          NSURL *audioURL = nil;
-          if (musicModel && musicModel.playURL && musicModel.playURL.originURLList.count > 0) {
-              audioURL = [NSURL URLWithString:musicModel.playURL.originURLList.firstObject];
-          }
+          // mycode 多画质选择与命名统一走管理器
+          [DYYYManager showVideoQualityOptionsForAwemeModel:self.awemeModel];
 
-                  if (videoModel.h264URL && videoModel.h264URL.originURLList.count > 0) {
-                      NSURL *url = [NSURL URLWithString:videoModel.h264URL.originURLList.firstObject];
-                      [DYYYManager downloadMedia:url
-                                       mediaType:MediaTypeVideo
-                                           audio:audioURL
-                                      completion:^(BOOL success){
-                                      }];
-                  }
-              
-          
           AWELongPressPanelManager *panelManager = [%c(AWELongPressPanelManager) shareInstance];
           [panelManager dismissWithAnimation:YES completion:nil];
         };
@@ -249,9 +234,11 @@
                                   }];
           } else if (currentImageModel && currentImageModel.urlList.count > 0) {
               if (downloadURL) {
+                  // mycode 当前图片带作者与日期命名
                   [DYYYManager downloadMedia:downloadURL
                                    mediaType:MediaTypeImage
                                        audio:nil
+                                fileNameMeta:[DYYYManager fileNameMetaForAwemeModel:awemeModel]
                                   completion:^(BOOL success) {
                                     if (success) {
                                     } else {
@@ -324,7 +311,8 @@
           }
 
           if (imageURLs.count > 0) {
-              [DYYYManager downloadAllImages:imageURLs];
+              // mycode 批量图片带命名与序号
+              [DYYYManager downloadAllImages:imageURLs fileNameMeta:[DYYYManager fileNameMetaForAwemeModel:awemeModel]];
           }
 
           if (livePhotos.count == 0 && imageURLs.count == 0) {
@@ -371,9 +359,11 @@
           AWEVideoModel *videoModel = awemeModel.video;
           if (videoModel && videoModel.coverURL && videoModel.coverURL.originURLList.count > 0) {
               NSURL *url = [NSURL URLWithString:videoModel.coverURL.originURLList.firstObject];
+              // mycode 封面也带作者与日期命名
               [DYYYManager downloadMedia:url
                                mediaType:MediaTypeImage
                                    audio:nil
+                            fileNameMeta:[DYYYManager fileNameMetaForAwemeModel:awemeModel]
                               completion:^(BOOL success) {
                                 if (success) {
                                 } else {
@@ -395,12 +385,8 @@
         audioViewModel.duxIconName = @"ic_boxarrowdownhigh_outlined";
         audioViewModel.describeString = @"保存音频";
         audioViewModel.action = ^{
-          AWEAwemeModel *awemeModel = self.awemeModel;
-          AWEMusicModel *musicModel = awemeModel.music;
-          if (musicModel && musicModel.playURL && musicModel.playURL.originURLList.count > 0) {
-              NSURL *url = [NSURL URLWithString:musicModel.playURL.originURLList.firstObject];
-              [DYYYManager downloadMedia:url mediaType:MediaTypeAudio audio:nil completion:nil];
-          }
+          // mycode 保存音频优先分离音频，命名随任务传递
+          [DYYYManager downloadAudioForAwemeModel:self.awemeModel];
           AWELongPressPanelManager *panelManager = [%c(AWELongPressPanelManager) shareInstance];
           [panelManager dismissWithAnimation:YES completion:nil];
         };
@@ -906,24 +892,9 @@
         downloadViewModel.duxIconName = @"ic_boxarrowdownhigh_outlined";
         downloadViewModel.describeString = @"保存视频";
         downloadViewModel.action = ^{
-          AWEAwemeModel *awemeModel = self.awemeModel;
-          AWEVideoModel *videoModel = awemeModel.video;
-          AWEMusicModel *musicModel = awemeModel.music;
-          NSURL *audioURL = nil;
-          if (musicModel && musicModel.playURL && musicModel.playURL.originURLList.count > 0) {
-              audioURL = [NSURL URLWithString:musicModel.playURL.originURLList.firstObject];
-          }
+          // mycode 多画质选择与命名统一走管理器
+          [DYYYManager showVideoQualityOptionsForAwemeModel:self.awemeModel];
 
-                  // 备用方法：直接使用h264URL
-                  if (videoModel.h264URL && videoModel.h264URL.originURLList.count > 0) {
-                      NSURL *url = [NSURL URLWithString:videoModel.h264URL.originURLList.firstObject];
-                      [DYYYManager downloadMedia:url
-                                       mediaType:MediaTypeVideo
-                                           audio:audioURL
-                                      completion:^(BOOL success){
-                                      }];
-                  }
-              
           
           AWELongPressPanelManager *panelManager = [%c(AWELongPressPanelManager) shareInstance];
           [panelManager dismissWithAnimation:YES completion:nil];
@@ -1020,9 +991,11 @@
                                   }];
           } else if (currentImageModel && currentImageModel.urlList.count > 0) {
               if (downloadURL) {
+                  // mycode 当前图片带作者与日期命名
                   [DYYYManager downloadMedia:downloadURL
                                    mediaType:MediaTypeImage
                                        audio:nil
+                                fileNameMeta:[DYYYManager fileNameMetaForAwemeModel:awemeModel]
                                   completion:^(BOOL success) {
                                     if (success) {
                                     } else {
@@ -1095,7 +1068,8 @@
           }
 
           if (imageURLs.count > 0) {
-              [DYYYManager downloadAllImages:imageURLs];
+              // mycode 批量图片带命名与序号
+              [DYYYManager downloadAllImages:imageURLs fileNameMeta:[DYYYManager fileNameMetaForAwemeModel:awemeModel]];
           }
 
           if (livePhotos.count == 0 && imageURLs.count == 0) {
@@ -1142,9 +1116,11 @@
           AWEVideoModel *videoModel = awemeModel.video;
           if (videoModel && videoModel.coverURL && videoModel.coverURL.originURLList.count > 0) {
               NSURL *url = [NSURL URLWithString:videoModel.coverURL.originURLList.firstObject];
+              // mycode 封面也带作者与日期命名
               [DYYYManager downloadMedia:url
                                mediaType:MediaTypeImage
                                    audio:nil
+                            fileNameMeta:[DYYYManager fileNameMetaForAwemeModel:awemeModel]
                               completion:^(BOOL success) {
                                 if (success) {
                                 } else {
@@ -1166,12 +1142,8 @@
         audioViewModel.duxIconName = @"ic_boxarrowdownhigh_outlined";
         audioViewModel.describeString = @"保存音频";
         audioViewModel.action = ^{
-          AWEAwemeModel *awemeModel = self.awemeModel;
-          AWEMusicModel *musicModel = awemeModel.music;
-          if (musicModel && musicModel.playURL && musicModel.playURL.originURLList.count > 0) {
-              NSURL *url = [NSURL URLWithString:musicModel.playURL.originURLList.firstObject];
-              [DYYYManager downloadMedia:url mediaType:MediaTypeAudio audio:nil completion:nil];
-          }
+          // mycode 保存音频优先分离音频，命名随任务传递
+          [DYYYManager downloadAudioForAwemeModel:self.awemeModel];
           AWELongPressPanelManager *panelManager = [%c(AWELongPressPanelManager) shareInstance];
           [panelManager dismissWithAnimation:YES completion:nil];
         };

@@ -43,6 +43,16 @@
 
 @implementation DYYYManager
 + (void)saveMedia:(NSURL *)mediaURL mediaType:(MediaType)mediaType albumDescription:(NSString *)albumDescription completion:(void (^)(BOOL success))completion {
+    // mycode 旧入口不带命名，保持上游原行为
+    [self saveMedia:mediaURL mediaType:mediaType albumDescription:albumDescription fileNameMeta:nil completion:completion];
+}
+
+// mycode 命名随任务传递到入库点，不再用全局静态变量
++ (void)saveMedia:(NSURL *)mediaURL
+        mediaType:(MediaType)mediaType
+albumDescription:(NSString *)albumDescription
+     fileNameMeta:(NSString *)fileNameMeta
+       completion:(void (^)(BOOL success))completion {
     if (mediaType == MediaTypeAudio) {
         if (completion) {
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -145,7 +155,7 @@
       }
 
       if (albumDescription.length == 0) {
-          [self createAssetAtURL:mediaURL mediaType:mediaType originalURL:mediaURL temporaryURL:nil reportResult:reportResult];
+          [self createAssetAtURL:mediaURL mediaType:mediaType originalURL:mediaURL temporaryURL:nil fileNameMeta:fileNameMeta reportResult:reportResult];
           return;
       }
 
@@ -156,14 +166,14 @@
                     toVideoAtURL:mediaURL
                       completion:^(NSURL *decoratedURL) {
                         NSURL *assetURL = decoratedURL ?: mediaURL;
-                        [self createAssetAtURL:assetURL mediaType:mediaType originalURL:mediaURL temporaryURL:decoratedURL reportResult:reportResult];
+                        [self createAssetAtURL:assetURL mediaType:mediaType originalURL:mediaURL temporaryURL:decoratedURL fileNameMeta:fileNameMeta reportResult:reportResult];
                       }];
           return;
       }
 
       NSURL *decoratedURL = [DYYYUtils temporaryImageURLByEmbeddingDescription:albumDescription intoImageAtURL:mediaURL];
       NSURL *assetURL = decoratedURL ?: mediaURL;
-      [self createAssetAtURL:assetURL mediaType:mediaType originalURL:mediaURL temporaryURL:decoratedURL reportResult:reportResult];
+      [self createAssetAtURL:assetURL mediaType:mediaType originalURL:mediaURL temporaryURL:decoratedURL fileNameMeta:fileNameMeta reportResult:reportResult];
     }];
 }
 
@@ -171,13 +181,23 @@
                mediaType:(MediaType)mediaType
              originalURL:(NSURL *)originalURL
             temporaryURL:(NSURL *)temporaryURL
+            fileNameMeta:(NSString *)fileNameMeta
             reportResult:(void (^)(BOOL success))reportResult {
     [[PHPhotoLibrary sharedPhotoLibrary]
         performChanges:^{
           // 按文件原样入库，文件里嵌好的说明才能留住；从 UIImage 建资产会重新编码并丢掉元数据。
           PHAssetCreationRequest *request = [PHAssetCreationRequest creationRequestForAsset];
           PHAssetResourceType resourceType = (mediaType == MediaTypeVideo) ? PHAssetResourceTypeVideo : PHAssetResourceTypePhoto;
-          [request addResourceWithType:resourceType fileURL:assetURL options:nil];
+          // mycode 有命名时写入相册原始文件名，没有则与上游一致不设选项
+          PHAssetResourceCreationOptions *options = nil;
+          if (fileNameMeta.length > 0) {
+              NSString *extension = originalURL.pathExtension;
+              if (extension.length == 0) extension = assetURL.pathExtension;
+              if (extension.length == 0) extension = (mediaType == MediaTypeVideo) ? @"mp4" : @"jpg";
+              options = [[PHAssetResourceCreationOptions alloc] init];
+              options.originalFilename = [fileNameMeta stringByAppendingPathExtension:extension];
+          }
+          [request addResourceWithType:resourceType fileURL:assetURL options:options];
         }
         completionHandler:^(BOOL success, NSError *_Nullable error) {
           if (!success && mediaType != MediaTypeVideo) {
@@ -284,10 +304,18 @@
 }
 
 + (void)saveMedia:(NSURL *)mediaURL mediaType:(MediaType)mediaType completion:(void (^)(BOOL success))completion {
+    [self saveMedia:mediaURL mediaType:mediaType fileNameMeta:nil completion:completion];
+}
+
+// mycode 按下载任务反查相册说明，命名由调用方随任务传入
++ (void)saveMedia:(NSURL *)mediaURL
+        mediaType:(MediaType)mediaType
+     fileNameMeta:(NSString *)fileNameMeta
+       completion:(void (^)(BOOL success))completion {
     DYYYManager *manager = self.shared;
     NSString *downloadID = [manager downloadIDForFileURL:mediaURL];
     NSString *description = downloadID ? manager.albumDescriptionMap[downloadID] : [self currentAlbumDescription];
-    [self saveMedia:mediaURL mediaType:mediaType albumDescription:description completion:completion];
+    [self saveMedia:mediaURL mediaType:mediaType albumDescription:description fileNameMeta:fileNameMeta completion:completion];
 }
 
 #pragma mark - 单张实况照片
@@ -350,9 +378,30 @@
 }
 
 + (void)downloadMedia:(NSURL *)url mediaType:(MediaType)mediaType audio:(NSURL *)audioURL completion:(void (^)(BOOL success))completion {
+    [self downloadMedia:url mediaType:mediaType audio:audioURL fileNameMeta:nil completion:completion];
+}
+
+// mycode 带命名的下载入口，命名被完成回调捕获随任务走
++ (void)downloadMedia:(NSURL *)url
+            mediaType:(MediaType)mediaType
+                audio:(NSURL *)audioURL
+         fileNameMeta:(NSString *)fileNameMeta
+           completion:(void (^)(BOOL success))completion {
+    [self downloadMedia:url mediaType:mediaType audio:audioURL fileNameMeta:fileNameMeta preferredExtension:nil completion:completion];
+}
+
+// mycode 内部入口多一个首选扩展名，给无后缀的分离音频补 m4a
++ (void)downloadMedia:(NSURL *)url
+            mediaType:(MediaType)mediaType
+                audio:(NSURL *)audioURL
+         fileNameMeta:(NSString *)fileNameMeta
+   preferredExtension:(NSString *)preferredExtension
+           completion:(void (^)(BOOL success))completion {
     [self downloadMediaWithProgress:url
                           mediaType:mediaType
                               audio:audioURL
+                       fileNameMeta:fileNameMeta
+                 preferredExtension:preferredExtension
                            progress:nil
                          completion:^(BOOL success, NSURL *fileURL) {
                            void (^notifyCompletion)(BOOL) = ^(BOOL result) {
@@ -365,11 +414,25 @@
                                if (mediaType == MediaTypeAudio) {
                                    dispatch_async(dispatch_get_main_queue(), ^{
                                      [[DYYYManager shared] finalizeDownloadWithFileURL:fileURL success:YES];
-                                     UIActivityViewController *activityVC = [[UIActivityViewController alloc] initWithActivityItems:@[ fileURL ] applicationActivities:nil];
+                                     // mycode 分享出去的文件名就是落盘名，有命名时先复制一份命名文件再分享
+                                     NSURL *shareURL = fileURL;
+                                     if (fileNameMeta.length > 0) {
+                                         NSString *extension = fileURL.pathExtension.length > 0 ? fileURL.pathExtension : @"mp3";
+                                         NSString *shareDirectory = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"DYYYShare-%@", NSUUID.UUID.UUIDString]];
+                                         [[NSFileManager defaultManager] createDirectoryAtPath:shareDirectory withIntermediateDirectories:YES attributes:nil error:nil];
+                                         NSURL *namedURL = [NSURL fileURLWithPath:[shareDirectory stringByAppendingPathComponent:[fileNameMeta stringByAppendingPathExtension:extension]]];
+                                         if ([[NSFileManager defaultManager] copyItemAtURL:fileURL toURL:namedURL error:nil]) {
+                                             shareURL = namedURL;
+                                         }
+                                     }
+                                     UIActivityViewController *activityVC = [[UIActivityViewController alloc] initWithActivityItems:@[ shareURL ] applicationActivities:nil];
 
                                      [activityVC setCompletionWithItemsHandler:^(UIActivityType _Nullable activityType, BOOL completed, NSArray *_Nullable returnedItems, NSError *_Nullable error) {
                                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)), dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
                                          [[NSFileManager defaultManager] removeItemAtURL:fileURL error:nil];
+                                         if (shareURL != fileURL) {
+                                             [[NSFileManager defaultManager] removeItemAtURL:shareURL.URLByDeletingLastPathComponent error:nil];
+                                         }
                                        });
                                      }];
                                      UIViewController *rootVC = [UIApplication sharedApplication].keyWindow.rootViewController;
@@ -387,12 +450,14 @@
                                                                            [[NSFileManager defaultManager] removeItemAtURL:fileURL error:nil];
                                                                            [self saveMedia:mergedURL
                                                                                  mediaType:mediaType
+                                                                              fileNameMeta:fileNameMeta
                                                                                 completion:^(BOOL saveSuccess) {
                                                                                   notifyCompletion(saveSuccess);
                                                                                 }];
                                                                        } else {
                                                                            [self saveMedia:fileURL
                                                                                  mediaType:mediaType
+                                                                              fileNameMeta:fileNameMeta
                                                                                 completion:^(BOOL saveSuccess) {
                                                                                   notifyCompletion(saveSuccess);
                                                                                 }];
@@ -403,6 +468,7 @@
                                    }
                                    [self saveMedia:fileURL
                                          mediaType:mediaType
+                                      fileNameMeta:fileNameMeta
                                         completion:^(BOOL saveSuccess) {
                                           notifyCompletion(saveSuccess);
                                         }];
@@ -423,6 +489,23 @@
                             audio:(NSURL *)audioURL
                          progress:(void (^)(float progress))progressBlock
                        completion:(void (^)(BOOL success, NSURL *fileURL))completion {
+    [self downloadMediaWithProgress:url
+                          mediaType:mediaType
+                              audio:audioURL
+                       fileNameMeta:nil
+                 preferredExtension:nil
+                           progress:progressBlock
+                         completion:completion];
+}
+
+// mycode 带命名与首选扩展名的下载，落盘名用命名加扩展名
++ (void)downloadMediaWithProgress:(NSURL *)url
+                        mediaType:(MediaType)mediaType
+                            audio:(NSURL *)audioURL
+                     fileNameMeta:(NSString *)fileNameMeta
+               preferredExtension:(NSString *)preferredExtension
+                         progress:(void (^)(float progress))progressBlock
+                       completion:(void (^)(BOOL success, NSURL *fileURL))completion {
     NSString *albumDescription = [self currentAlbumDescription];
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!url) {
@@ -434,8 +517,16 @@
         [view show];
         view.cancelBlock = ^{ [self cancelAllDownloads]; };
         NSString *fileName = url.lastPathComponent;
-        if (!fileName.pathExtension.length) {
-            NSString *extension = mediaType == MediaTypeVideo ? @"mp4" : mediaType == MediaTypeAudio ? @"mp3" : mediaType == MediaTypeHeic ? @"heic" : @"jpg";
+        if (fileNameMeta.length > 0) {
+            // mycode 有命名时落盘名就是命名，扩展名优先取链接自带的
+            NSString *extension = fileName.pathExtension;
+            if (!extension.length) extension = preferredExtension;
+            if (!extension.length) {
+                extension = mediaType == MediaTypeVideo ? @"mp4" : mediaType == MediaTypeAudio ? @"mp3" : mediaType == MediaTypeHeic ? @"heic" : @"jpg";
+            }
+            fileName = [fileNameMeta stringByAppendingPathExtension:extension];
+        } else if (!fileName.pathExtension.length) {
+            NSString *extension = preferredExtension.length ? preferredExtension : mediaType == MediaTypeVideo ? @"mp4" : mediaType == MediaTypeAudio ? @"mp3" : mediaType == MediaTypeHeic ? @"heic" : @"jpg";
             fileName = [(fileName.length ? fileName : @"media") stringByAppendingPathExtension:extension];
         }
         NSURL *destination = [DYYYUtils uniqueTemporaryFileURLWithFileName:fileName];
@@ -462,6 +553,218 @@
     });
 }
 
+
+#pragma mark - mycode 多画质下载与命名
+
+// mycode 清洗文件名片段，去掉路径分隔符与控制字符并限长
++ (NSString *)sanitizedFileNameComponent:(NSString *)component fallback:(NSString *)fallback {
+    NSString *result = component.length > 0 ? component : fallback;
+    NSMutableCharacterSet *invalidSet = [[NSCharacterSet characterSetWithCharactersInString:@"/\\:*?\"<>|"] mutableCopy];
+    [invalidSet formUnionWithCharacterSet:[NSCharacterSet controlCharacterSet]];
+    [invalidSet formUnionWithCharacterSet:[NSCharacterSet newlineCharacterSet]];
+    result = [[result componentsSeparatedByCharactersInSet:invalidSet] componentsJoinedByString:@"_"];
+    result = [result stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    if (result.length == 0) result = fallback;
+    if (result.length > 40) result = [result substringToIndex:40];
+    return result;
+}
+
+// mycode 命名格式沿用旧版：Name-昵称_Id/shortId-标识_Date发布日期
++ (NSString *)fileNameMetaForAwemeModel:(AWEAwemeModel *)model {
+    if (!model) return nil;
+    NSTimeInterval timestamp = [model.createTime doubleValue];
+    NSDate *date = timestamp > 0 ? [NSDate dateWithTimeIntervalSince1970:timestamp] : [NSDate date];
+    NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
+    formatter.dateFormat = @"yyyyMMdd-HHmm";
+    formatter.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Shanghai"];
+    NSString *dateString = [formatter stringFromDate:date];
+
+    AWEUserModel *author = model.author;
+    NSString *nickname = [self sanitizedFileNameComponent:author.nickname fallback:@"未知用户"];
+    BOOL hasCustomID = author.customID.length > 0;
+    NSString *identifier = [self sanitizedFileNameComponent:hasCustomID ? author.customID : author.shortID fallback:@"无"];
+    NSString *idType = hasCustomID ? @"Id" : @"shortId";
+    return [NSString stringWithFormat:@"Name-%@_%@-%@_Date%@", nickname, idType, identifier, dateString];
+}
+
+// mycode 无声视频的分离音频地址，判定沿用旧版：两个音频列表都存在且分离列表非空
++ (NSURL *)separatedAudioURLForVideoModel:(AWEVideoModel *)videoModel {
+    if (!videoModel || videoModel.audioBSModels.count == 0 || videoModel.audioBitrateModels.count == 0) {
+        return nil;
+    }
+    AWEAudioBSModel *firstModel = videoModel.audioBSModels.firstObject;
+    if (![firstModel respondsToSelector:@selector(urlList)] || firstModel.urlList.count == 0) {
+        return nil;
+    }
+    NSString *urlString = firstModel.urlList.firstObject;
+    return [urlString isKindOfClass:[NSString class]] ? [NSURL URLWithString:urlString] : nil;
+}
+
+// mycode 音乐链接地址
++ (NSURL *)musicAudioURLForAwemeModel:(AWEAwemeModel *)model {
+    AWEURLModel *playURL = model.music.playURL;
+    if (!playURL || playURL.originURLList.count == 0) {
+        return nil;
+    }
+    NSString *urlString = playURL.originURLList.firstObject;
+    return [urlString isKindOfClass:[NSString class]] ? [NSURL URLWithString:urlString] : nil;
+}
+
+// mycode 画质选项标题，只拼实际有的信息
++ (NSString *)qualityTitleForTier:(NSDictionary *)tier {
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    NSString *category = tier[@"category"];
+    if (category.length > 0) [parts addObject:category];
+
+    CGFloat width = [tier[@"width"] floatValue];
+    CGFloat height = [tier[@"height"] floatValue];
+    CGFloat maxResolution = MAX(width, height);
+    NSString *resolution = nil;
+    if (maxResolution == 3840) resolution = @"4K";
+    else if (maxResolution == 2560) resolution = @"2.5K";
+    else if (maxResolution == 1920) resolution = @"1080P";
+    else if (maxResolution == 1280) resolution = @"720P";
+    else if (maxResolution == 1024) resolution = @"576P";
+    else if (maxResolution == 960) resolution = @"540P";
+    else if (maxResolution == 720) resolution = @"480P";
+    else if (width > 0 && height > 0) resolution = [NSString stringWithFormat:@"%.0fx%.0f", width, height];
+    if (resolution) [parts addObject:resolution];
+
+    CGFloat sizeByte = [tier[@"size"] floatValue];
+    if (sizeByte >= 1024 * 1024) {
+        [parts addObject:[NSString stringWithFormat:@"%.2f MB", sizeByte / (1024 * 1024)]];
+    } else if (sizeByte > 0) {
+        [parts addObject:[NSString stringWithFormat:@"%.2f KB", sizeByte / 1024]];
+    }
+
+    NSInteger fps = [tier[@"fps"] integerValue];
+    if (fps > 0) [parts addObject:[NSString stringWithFormat:@"%ldFPS", (long)fps]];
+    if ([tier[@"isH265"] boolValue]) [parts addObject:@"H265"];
+    if ([tier[@"hdr"] isEqualToString:@"1"]) [parts addObject:@"HDR"];
+    return [parts componentsJoinedByString:@"-"];
+}
+
+// mycode 收集全部画质并弹选择框，收集不到时回退直下或明确提示
++ (void)showVideoQualityOptionsForAwemeModel:(AWEAwemeModel *)model {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      AWEVideoModel *videoModel = model.video;
+      NSString *fileNameMeta = [self fileNameMetaForAwemeModel:model];
+      NSURL *separatedAudioURL = [self separatedAudioURLForVideoModel:videoModel];
+      BOOL isSilentVideo = separatedAudioURL != nil;
+      NSURL *audioURL = isSilentVideo ? separatedAudioURL : [self musicAudioURLForAwemeModel:model];
+      NSString *bitrateCategory = isSilentVideo ? @"需合成" : @"首选";
+      NSString *directCategory = isSilentVideo ? @"自带声" : @"次要";
+
+      NSMutableArray<NSDictionary *> *tiers = [NSMutableArray array];
+      NSMutableSet<NSString *> *seenKeys = [NSMutableSet set];
+      void (^addTier)(AWEURLModel *, NSString *, NSDictionary *) = ^(AWEURLModel *urlModel, NSString *category, NSDictionary *extra) {
+          if (!urlModel || urlModel.originURLList.count == 0) return;
+          NSString *urlString = urlModel.originURLList.firstObject;
+          if (![urlString isKindOfClass:[NSString class]] || urlString.length == 0) return;
+          NSURL *url = [NSURL URLWithString:urlString];
+          if (!url) return;
+          CGFloat sizeByte = [urlModel respondsToSelector:@selector(sizeByte)] ? urlModel.sizeByte : 0;
+          NSString *dedupeKey = [NSString stringWithFormat:@"%@|%.0f", url.absoluteString, sizeByte];
+          if ([seenKeys containsObject:dedupeKey]) return;
+          [seenKeys addObject:dedupeKey];
+          NSMutableDictionary *tier = [@{
+              @"url" : url,
+              @"category" : category ?: @"",
+              @"width" : @([urlModel respondsToSelector:@selector(imageWidth)] ? urlModel.imageWidth : 0),
+              @"height" : @([urlModel respondsToSelector:@selector(imageHeight)] ? urlModel.imageHeight : 0),
+              @"size" : @(sizeByte),
+          } mutableCopy];
+          if (extra) [tier addEntriesFromDictionary:extra];
+          [tiers addObject:tier];
+      };
+
+      NSArray *bitrateLists = @[ videoModel.bitrateModels ?: @[], videoModel.bitrateModels_origin ?: @[], videoModel.manualBitrateModels ?: @[] ];
+      for (NSArray *bitrateModels in bitrateLists) {
+          for (AWEVideoBSModel *bitrateModel in bitrateModels) {
+              if (![bitrateModel respondsToSelector:@selector(playAddr)]) continue;
+              NSDictionary *extra = @{
+                  @"isH265" : [bitrateModel respondsToSelector:@selector(isH265)] ? (bitrateModel.isH265 ?: @NO) : @NO,
+                  @"hdr" : [bitrateModel respondsToSelector:@selector(hdrType)] ? (bitrateModel.hdrType ?: @"") : @"",
+                  @"fps" : @([bitrateModel respondsToSelector:@selector(videoFPS)] ? bitrateModel.videoFPS : 0),
+              };
+              addTier(bitrateModel.playAddr, bitrateCategory, extra);
+          }
+      }
+      // mycode play 与 h264 逐个判空加入，不组数组字面量，避免任一为空闪退
+      addTier(videoModel.playURL, directCategory, nil);
+      addTier(videoModel.h264URL, directCategory, nil);
+
+      [tiers sortUsingComparator:^NSComparisonResult(NSDictionary *left, NSDictionary *right) {
+          CGFloat leftSize = [left[@"size"] floatValue];
+          CGFloat rightSize = [right[@"size"] floatValue];
+          if (leftSize != rightSize) return leftSize > rightSize ? NSOrderedAscending : NSOrderedDescending;
+          CGFloat leftWidth = [left[@"width"] floatValue];
+          CGFloat rightWidth = [right[@"width"] floatValue];
+          if (leftWidth == rightWidth) return NSOrderedSame;
+          return leftWidth > rightWidth ? NSOrderedAscending : NSOrderedDescending;
+      }];
+
+      if (tiers.count == 0) {
+          // mycode 收集不到画质时回退上游直下路径，还没有就明确提示
+          NSURL *fallbackURL = nil;
+          if (videoModel.h264URL.originURLList.count > 0) {
+              fallbackURL = [NSURL URLWithString:videoModel.h264URL.originURLList.firstObject];
+          }
+          if (fallbackURL) {
+              [self downloadMedia:fallbackURL mediaType:MediaTypeVideo audio:audioURL fileNameMeta:fileNameMeta completion:nil];
+          } else {
+              [DYYYUtils showToast:@"无法获取视频下载链接"];
+          }
+          return;
+      }
+
+      Class actionSheetClass = NSClassFromString(@"AWEUserActionSheetView");
+      Class actionClass = NSClassFromString(@"AWEUserSheetAction");
+      if (!actionSheetClass || !actionClass) {
+          // mycode 宿主选择框类不存在时直接下最高一档，不让点按没反应
+          [self downloadMedia:tiers.firstObject[@"url"] mediaType:MediaTypeVideo audio:audioURL fileNameMeta:fileNameMeta completion:nil];
+          return;
+      }
+
+      if (isSilentVideo) {
+          [DYYYUtils showToast:@"无声视频，码率档需合成音频"];
+      }
+      NSMutableArray *actions = [NSMutableArray array];
+      for (NSDictionary *tier in tiers) {
+          NSURL *url = tier[@"url"];
+          AWEUserSheetAction *action = [actionClass actionWithTitle:[self qualityTitleForTier:tier]
+                                                             imgName:nil
+                                                             handler:^{
+                                                               [self downloadMedia:url
+                                                                         mediaType:MediaTypeVideo
+                                                                             audio:audioURL
+                                                                      fileNameMeta:fileNameMeta
+                                                                        completion:nil];
+                                                             }];
+          if (action) [actions addObject:action];
+      }
+      AWEUserActionSheetView *actionSheet = [[actionSheetClass alloc] init];
+      [actionSheet setActions:actions];
+      [actionSheet show];
+    });
+}
+
+// mycode 保存音频优先分离音频，其次音乐链接
++ (void)downloadAudioForAwemeModel:(AWEAwemeModel *)model {
+    NSURL *separatedAudioURL = [self separatedAudioURLForVideoModel:model.video];
+    NSURL *audioURL = separatedAudioURL ?: [self musicAudioURLForAwemeModel:model];
+    if (!audioURL) {
+        [DYYYUtils showToast:@"无法获取音频下载链接"];
+        return;
+    }
+    [self downloadMedia:audioURL
+              mediaType:MediaTypeAudio
+                  audio:nil
+           fileNameMeta:[self fileNameMetaForAwemeModel:model]
+     preferredExtension:separatedAudioURL ? @"m4a" : @"mp3"
+             completion:nil];
+}
+
 + (void)cancelAllDownloads {
     if (!NSThread.isMainThread) {
         dispatch_async(dispatch_get_main_queue(), ^{ [self cancelAllDownloads]; });
@@ -483,7 +786,20 @@
     [self downloadAllImagesWithProgress:imageURLs progress:nil completion:nil];
 }
 
+// mycode 带命名的批量图片下载
++ (void)downloadAllImages:(NSMutableArray *)imageURLs fileNameMeta:(NSString *)fileNameMeta {
+    [self downloadAllImagesWithProgress:imageURLs fileNameMeta:fileNameMeta progress:nil completion:nil];
+}
+
 + (void)downloadAllImagesWithProgress:(NSMutableArray *)imageURLs
+                             progress:(void (^)(NSInteger current, NSInteger total))progressBlock
+                           completion:(void (^)(NSInteger successCount, NSInteger totalCount))completion {
+    [self downloadAllImagesWithProgress:imageURLs fileNameMeta:nil progress:progressBlock completion:completion];
+}
+
+// mycode 序号在入队时按原始顺序定死，不受完成先后影响
++ (void)downloadAllImagesWithProgress:(NSMutableArray *)imageURLs
+                         fileNameMeta:(NSString *)fileNameMeta
                              progress:(void (^)(NSInteger current, NSInteger total))progressBlock
                            completion:(void (^)(NSInteger successCount, NSInteger totalCount))completion {
     NSString *albumDescription = [self currentAlbumDescription];
@@ -501,13 +817,22 @@
         view.cancelBlock = ^{ [self cancelAllDownloads]; };
         [manager setBatchInfo:batchID totalCount:urls.count progressBlock:progressBlock completionBlock:completion];
         manager.cancellationHandlers[batchID] = ^{ [manager finishBatch:batchID cancelled:YES]; };
+        NSUInteger imageIndex = 0;
         for (id value in urls) {
+            imageIndex++;
             NSURL *url = [value isKindOfClass:NSString.class] ? [NSURL URLWithString:value] : nil;
             if (!url) {
                 [manager incrementCompletedAndUpdateProgressForBatch:batchID success:NO];
                 continue;
             }
-            NSURL *destination = [DYYYUtils uniqueTemporaryFileURLWithFileName:url.lastPathComponent.length ? url.lastPathComponent : @"image.jpg"];
+            // mycode 每张图命名加原始序号，单张时也带序号与旧版批量行为一致
+            NSString *itemFileNameMeta = fileNameMeta.length > 0 ? [NSString stringWithFormat:@"%@_%lu", fileNameMeta, (unsigned long)imageIndex] : nil;
+            NSString *destinationName = url.lastPathComponent.length ? url.lastPathComponent : @"image.jpg";
+            if (itemFileNameMeta.length > 0) {
+                NSString *extension = destinationName.pathExtension.length > 0 ? destinationName.pathExtension : @"jpg";
+                destinationName = [itemFileNameMeta stringByAppendingPathExtension:extension];
+            }
+            NSURL *destination = [DYYYUtils uniqueTemporaryFileURLWithFileName:destinationName];
             __block NSString *downloadID;
             downloadID = [manager enqueueDownloadURL:url destinationURL:destination progress:nil completion:^(BOOL success, NSURL *fileURL) {
                 if (!manager.batchTotalCountMap[batchID]) {
@@ -517,7 +842,7 @@
                 }
                 if (success) {
                     [manager associateFileURL:fileURL withDownloadID:downloadID];
-                    [self saveMedia:fileURL mediaType:MediaTypeImage completion:^(BOOL saved) {
+                    [self saveMedia:fileURL mediaType:MediaTypeImage fileNameMeta:itemFileNameMeta completion:^(BOOL saved) {
                         [manager incrementCompletedAndUpdateProgressForBatch:batchID success:saved];
                     }];
                 } else {

@@ -1583,7 +1583,12 @@ static void DYYYApplyDisplayLocationToLabel(UILabel *label, NSString *displayLoc
           return;
       }
 
-      NSString *audioPath = [DYYYUtils cachePathForFilename:[NSString stringWithFormat:@"temp_%@", audioURL.lastPathComponent]];
+      // mycode 分离音频链接可能无扩展名，补 m4a 后缀再合成
+      NSString *audioFileName = audioURL.lastPathComponent.length > 0 ? audioURL.lastPathComponent : @"audio";
+      if (audioFileName.pathExtension.length == 0) {
+          audioFileName = [audioFileName stringByAppendingPathExtension:@"m4a"];
+      }
+      NSString *audioPath = [DYYYUtils cachePathForFilename:[NSString stringWithFormat:@"temp_%@", audioFileName]];
       NSURL *audioFile = [NSURL fileURLWithPath:audioPath];
       if (![audioData writeToURL:audioFile atomically:YES]) {
           dispatch_async(dispatch_get_main_queue(), ^{

@@ -51,6 +51,22 @@
  */
 + (void)downloadMedia:(NSURL *)url mediaType:(MediaType)mediaType audio:(NSURL *)audioURL completion:(void (^)(BOOL success))completion;
 
+// mycode 带命名信息的下载，命名随任务传递，存相册时写入原始文件名
++ (void)downloadMedia:(NSURL *)url
+            mediaType:(MediaType)mediaType
+                audio:(NSURL *)audioURL
+         fileNameMeta:(NSString *)fileNameMeta
+           completion:(void (^)(BOOL success))completion;
+
+// mycode 按作者昵称、ID 与发布日期生成下载命名（不含扩展名）
++ (NSString *)fileNameMetaForAwemeModel:(AWEAwemeModel *)model;
+
+// mycode 收集全部画质弹选择框，无声视频自动带分离音频合成
++ (void)showVideoQualityOptionsForAwemeModel:(AWEAwemeModel *)model;
+
+// mycode 保存音频，无声视频优先分离音频，否则用音乐链接
++ (void)downloadAudioForAwemeModel:(AWEAwemeModel *)model;
+
 /**
  * 带进度的媒体下载
  * @param url 媒体URL
@@ -112,6 +128,9 @@
  * @param imageURLs 图片URL数组
  */
 + (void)downloadAllImages:(NSMutableArray *)imageURLs;
+
+// mycode 带命名信息的批量图片下载，文件名自动加序号
++ (void)downloadAllImages:(NSMutableArray *)imageURLs fileNameMeta:(NSString *)fileNameMeta;
 
 /**
  * 带进度的批量图片下载

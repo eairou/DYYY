@@ -63,10 +63,17 @@ typedef NS_ENUM(NSUInteger, DYEdgeMode) {
 @property(nonatomic, copy) NSArray *originURLList;
 @property(nonatomic, assign) NSInteger imageWidth;
 @property(nonatomic, assign) NSInteger imageHeight;
+// mycode 多画质下载需要文件大小，宿主模型自带该字段
+@property(nonatomic, assign) CGFloat sizeByte;
 @property(nonatomic, copy) NSString *URLKey;
 - (NSArray *)originURLList;
 - (id)URI;
 - (NSURL *)getDYYYSrcURLDownload;
+@end
+
+// mycode 无声视频的分离音频模型，只取地址列表
+@interface AWEAudioBSModel : NSObject
+@property(nonatomic, copy) NSArray *urlList;
 @end
 
 @interface AWEVideoModel : NSObject
@@ -74,15 +81,21 @@ typedef NS_ENUM(NSUInteger, DYEdgeMode) {
 @property(retain, nonatomic) AWEURLModel *playURL;
 @property(copy, nonatomic) NSArray *manualBitrateModels;
 @property(copy, nonatomic) NSArray *bitrateModels;
+// mycode 多画质收集另外两个码率列表与分离音频列表
+@property(copy, nonatomic) NSArray *bitrateModels_origin;
+@property(copy, nonatomic) NSArray *audioBSModels;
+@property(copy, nonatomic) NSArray *audioBitrateModels;
 @property(copy, nonatomic) NSArray *bitrateRawData;
-@property(nonatomic, strong) URLModel *h264URL;
-@property(nonatomic, strong) URLModel *coverURL;
+// mycode h264 与封面实际同为 AWEURLModel，改强引用声明才能读宽高与大小
+@property(nonatomic, strong) AWEURLModel *h264URL;
+@property(nonatomic, strong) AWEURLModel *coverURL;
 @property(nonatomic, assign) BOOL hasFilterHDR;
 @property(nonatomic, assign) NSInteger isSourceHDR;
 @end
 
 @interface AWEMusicModel : NSObject
-@property(nonatomic, strong) URLModel *playURL;
+// mycode 音乐地址实际同为 AWEURLModel
+@property(nonatomic, strong) AWEURLModel *playURL;
 @end
 
 @interface AWEImageAlbumImageModel : NSObject
@@ -111,6 +124,8 @@ typedef NS_ENUM(NSUInteger, DYEdgeMode) {
 @interface AWEUserModel : NSObject
 @property(copy, nonatomic) NSString *nickname;
 @property(copy, nonatomic) NSString *shortID;
+// mycode 下载命名优先用作者自定义 ID
+@property(copy, nonatomic) NSString *customID;
 @property(copy, nonatomic) NSString *signature;
 @property(copy, nonatomic) AWEURLModel *avatarMedium;
 
@@ -1503,8 +1518,12 @@ typedef NS_ENUM(NSUInteger, DYEdgeMode) {
 @end
 
 @interface AWEVideoBSModel : NSObject
-@property(nonatomic) NSNumber *bitrate;
-@property(nonatomic) AWEURLModel *playAddr;
+@property(nonatomic, strong) NSNumber *bitrate;
+@property(nonatomic, strong) AWEURLModel *playAddr;
+// mycode 画质选择框展示编码、HDR 与帧率
+@property(nonatomic, strong) NSNumber *isH265;
+@property(nonatomic, copy) NSString *hdrType;
+@property(nonatomic, assign) NSInteger videoFPS;
 @end
 
 @interface AWENormalModeTabBarPlusButton : UIView
