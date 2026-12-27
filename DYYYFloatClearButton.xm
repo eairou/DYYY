@@ -80,8 +80,19 @@ typedef NS_ENUM(NSInteger, DYYYClearProgressMode) {
 
 // 清屏隐藏状态栏：遍历所有 window 的 VC 层级，触发系统重新评估状态栏显隐
 static void DYYYRefreshStatusBarVisibility(void) {
-    if (![[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYHideStatusBarOnClear"] ||
-        [[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYHideStatusbar"]) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if (![defaults boolForKey:@"DYYYHideStatusBarOnClear"]) {
+        return;
+    }
+    // mycode 分页面开关任一被设置过就照常刷新；都没设置且旧单开关开着时与上游一致跳过
+    BOOL hasPerPageKey = NO;
+    for (NSString *key in @[ @"DYYYHideStatusbarTui", @"DYYYHideStatusbarZhi", @"DYYYHideStatusbarZhu", @"DYYYHideStatusbarRe", @"DYYYHideStatusbarTu", @"DYYYHideStatusbarChun" ]) {
+        if ([defaults objectForKey:key] != nil) {
+            hasPerPageKey = YES;
+            break;
+        }
+    }
+    if (!hasPerPageKey && [defaults boolForKey:@"DYYYHideStatusbar"]) {
         return;
     }
     for (UIWindow *window in [UIApplication sharedApplication].windows) {

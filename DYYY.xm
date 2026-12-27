@@ -51,6 +51,18 @@ static NSString *const kDYYYGlobalTransparencyDidChangeNotification = @"DYYYGlob
 static char kDYYYGlobalTransparencyBaseAlphaKey;
 static NSInteger dyyyGlobalTransparencyMutationDepth = 0;
 
+// mycode 顶栏容器当前是否隐藏，供进度条与时间标签联动
+static BOOL gTopBarContainerHidden = NO;
+
+// mycode 分页面状态栏开关，新 key 未设置时回退旧单 key，老用户不失效
+static BOOL DYYYHideStatusBarForKey(NSString *key) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if ([defaults objectForKey:key] != nil) {
+        return [defaults boolForKey:key];
+    }
+    return [defaults boolForKey:@"DYYYHideStatusbar"];
+}
+
 static void updateGlobalTransparencyCache() {
     NSString *transparentValue = DYYYGetString(kDYYYGlobalTransparencyKey);
     if (transparentValue.length > 0) {
@@ -637,7 +649,8 @@ static void DYYYHandleCurrentSpeedAwemeChanged(id aweme) {
 }
 
 - (void)dyyy_updateScheduleLabelsLegacyWithCurrentTime:(CGFloat)currentTime totalDuration:(CGFloat)totalDuration model:(id)model {
-    if (!DYYYGetBool(@"DYYYShowScheduleDisplay")) {
+    // mycode 顶栏隐藏时时间标签一并隐藏
+    if (!DYYYGetBool(@"DYYYShowScheduleDisplay") || gTopBarContainerHidden) {
         UIView *parentView = self.superview;
         if (parentView) {
             [[parentView viewWithTag:10001] removeFromSuperview];
@@ -3094,6 +3107,15 @@ static void DYYYDisableAVPlayerItemHDRMetadata(AVPlayerItem *item) {
     %orig;
     applyTopBarTransparency(self);
 }
+// mycode 同步顶栏隐藏状态，进度条与时间标签据此联动隐藏
+- (void)setHidden:(BOOL)hidden {
+    %orig(hidden);
+    gTopBarContainerHidden = hidden;
+}
+- (void)layoutSubviews {
+    %orig;
+    gTopBarContainerHidden = self.hidden;
+}
 - (void)setAlpha:(CGFloat)alpha {
     NSString *transparentValue = [[NSUserDefaults standardUserDefaults] objectForKey:@"DYYYTopBarTransparent"];
     if (transparentValue && transparentValue.length > 0) {
@@ -3385,7 +3407,8 @@ static void DYYYDisableAVPlayerItemHDRMetadata(AVPlayerItem *item) {
 
 - (void)setAlpha:(CGFloat)alpha {
     if (DYYYGetBool(@"DYYYShowScheduleDisplay")) {
-        if (DYYYGetBool(@"DYYYHideVideoProgress")) {
+        // mycode 顶栏隐藏时进度条一并隐藏
+        if (DYYYGetBool(@"DYYYHideVideoProgress") || gTopBarContainerHidden) {
             %orig(0);
         } else {
             %orig(1.0);
@@ -3457,7 +3480,8 @@ static void DYYYDisableAVPlayerItemHDRMetadata(AVPlayerItem *item) {
 
 %new
 - (void)dyyy_updateScheduleLabelsWithCurrentTime:(CGFloat)currentTime totalDuration:(CGFloat)totalDuration {
-    if (!DYYYGetBool(@"DYYYShowScheduleDisplay")) {
+    // mycode 顶栏隐藏时时间标签一并隐藏
+    if (!DYYYGetBool(@"DYYYShowScheduleDisplay") || gTopBarContainerHidden) {
         [self dyyy_removeScheduleLabels];
         return;
     }
@@ -6364,7 +6388,7 @@ static void DYYYApplyAvatarFollowPromptSettingsWithRetry(id owner) {
 // 隐藏状态栏
 %hook AWEFeedRootViewController
 - (BOOL)prefersStatusBarHidden {
-    if (DYYYGetBool(@"DYYYHideStatusbar")) {
+    if (DYYYHideStatusBarForKey(@"DYYYHideStatusbarTui")) { // mycode 分页面独立开关
         return YES;
     }
     if (DYYYGetBool(@"DYYYHideStatusBarOnClear") && hideButton && hideButton.isElementsHidden) {
@@ -7102,7 +7126,7 @@ static void DYYYLiveDurationInstallFromInnerFeedCell(id cell) {
 // 直播状态栏
 %hook IESLiveAudienceViewController
 - (BOOL)prefersStatusBarHidden {
-    if (DYYYGetBool(@"DYYYHideStatusbar")) {
+    if (DYYYHideStatusBarForKey(@"DYYYHideStatusbarZhi")) { // mycode 分页面独立开关
         return YES;
     }
     if (DYYYGetBool(@"DYYYHideStatusBarOnClear") && hideButton && hideButton.isElementsHidden) {
@@ -7172,7 +7196,7 @@ static void DYYYLiveDurationInstallFromInnerFeedCell(id cell) {
 }
 
 - (BOOL)prefersStatusBarHidden {
-    if (DYYYGetBool(@"DYYYHideStatusbar")) {
+    if (DYYYHideStatusBarForKey(@"DYYYHideStatusbarZhu")) { // mycode 分页面独立开关
         return YES;
     }
     if (DYYYGetBool(@"DYYYHideStatusBarOnClear") && hideButton && hideButton.isElementsHidden) {
@@ -7189,7 +7213,7 @@ static void DYYYLiveDurationInstallFromInnerFeedCell(id cell) {
 // 热点状态栏
 %hook AWEAwemeHotSpotTableViewController
 - (BOOL)prefersStatusBarHidden {
-    if (DYYYGetBool(@"DYYYHideStatusbar")) {
+    if (DYYYHideStatusBarForKey(@"DYYYHideStatusbarRe")) { // mycode 分页面独立开关
         return YES;
     }
     if (DYYYGetBool(@"DYYYHideStatusBarOnClear") && hideButton && hideButton.isElementsHidden) {
@@ -7206,7 +7230,7 @@ static void DYYYLiveDurationInstallFromInnerFeedCell(id cell) {
 // 图文状态栏
 %hook AWEFullPageFeedNewContainerViewController
 - (BOOL)prefersStatusBarHidden {
-    if (DYYYGetBool(@"DYYYHideStatusbar")) {
+    if (DYYYHideStatusBarForKey(@"DYYYHideStatusbarTu")) { // mycode 分页面独立开关
         return YES;
     }
     if (DYYYGetBool(@"DYYYHideStatusBarOnClear") && hideButton && hideButton.isElementsHidden) {
@@ -7236,7 +7260,7 @@ static void DYYYLiveDurationInstallFromInnerFeedCell(id cell) {
 }
 
 - (BOOL)prefersStatusBarHidden {
-    if (DYYYGetBool(@"DYYYHideStatusbar")) {
+    if (DYYYHideStatusBarForKey(@"DYYYHideStatusbarChun")) { // mycode 分页面独立开关
         return YES;
     }
     if (DYYYGetBool(@"DYYYHideStatusBarOnClear") && hideButton && hideButton.isElementsHidden) {
