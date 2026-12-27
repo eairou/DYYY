@@ -765,6 +765,171 @@ albumDescription:(NSString *)albumDescription
              completion:nil];
 }
 
+// mycode 把任意模型对象递归转成可写 JSON 的结构：属性和成员变量都读，
+// 循环引用截断，UI 对象和 block 不展开，单个字段读取失败只标记不中断
++ (id)jsonValueForModelObject:(id)object depth:(NSUInteger)depth visited:(NSMutableSet<NSValue *> *)visited {
+    if (!object || object == NSNull.null) return NSNull.null;
+    if (class_isMetaClass(object_getClass(object))) return NSStringFromClass((Class)object);
+    if ([object isKindOfClass:NSString.class]) return object;
+    if ([object isKindOfClass:NSNumber.class]) {
+        double value = [object doubleValue];
+        return isfinite(value) ? object : [object stringValue];
+    }
+    if ([object isKindOfClass:NSURL.class]) return [(NSURL *)object absoluteString] ?: NSNull.null;
+    if ([object isKindOfClass:NSDate.class]) {
+        NSISO8601DateFormatter *formatter = [[NSISO8601DateFormatter alloc] init];
+        return [formatter stringFromDate:object];
+    }
+    if ([object isKindOfClass:NSData.class]) {
+        NSData *data = object;
+        if (data.length <= 5 * 1024 * 1024) {
+            return @{@"_class" : @"NSData", @"length" : @(data.length), @"base64" : [data base64EncodedStringWithOptions:0]};
+        }
+        return @{@"_class" : @"NSData", @"length" : @(data.length), @"base64" : @"数据过大已省略"};
+    }
+    if ([object isKindOfClass:NSValue.class]) {
+        return @{@"_class" : NSStringFromClass([object class]), @"value" : [object description] ?: @""};
+    }
+    if (depth > 15) {
+        return @{@"_class" : NSStringFromClass([object class]), @"_truncated" : @"超过最大深度"};
+    }
+
+    NSValue *pointer = [NSValue valueWithPointer:(__bridge const void *)object];
+    if ([visited containsObject:pointer]) {
+        return @{@"_class" : NSStringFromClass([object class]), @"_cycle" : @YES};
+    }
+    [visited addObject:pointer];
+
+    id result = nil;
+    if ([object isKindOfClass:NSArray.class] || [object isKindOfClass:NSSet.class]) {
+        NSMutableArray *array = [NSMutableArray array];
+        for (id item in object) {
+            [array addObject:[self jsonValueForModelObject:item depth:depth + 1 visited:visited]];
+        }
+        result = array;
+    } else if ([object isKindOfClass:NSDictionary.class]) {
+        NSMutableDictionary *dictionary = [NSMutableDictionary dictionary];
+        for (id key in object) {
+            NSString *keyString = [key isKindOfClass:NSString.class] ? key : [key description];
+            dictionary[keyString ?: @""] = [self jsonValueForModelObject:((NSDictionary *)object)[key] depth:depth + 1 visited:visited];
+        }
+        result = dictionary;
+    } else if ([object isKindOfClass:UIResponder.class]) {
+        result = @{@"_class" : NSStringFromClass([object class]), @"_skipped" : @"UI对象不展开"};
+    } else if ([NSStringFromClass([object class]) containsString:@"Block"]) {
+        result = @{@"_class" : NSStringFromClass([object class]), @"_skipped" : @"block不展开"};
+    } else {
+        NSMutableDictionary *dictionary = [NSMutableDictionary dictionary];
+        dictionary[@"_class"] = NSStringFromClass([object class]);
+        NSMutableSet<NSString *> *seenKeys = [NSMutableSet set];
+        Class currentClass = [object class];
+        while (currentClass && currentClass != NSObject.class) {
+            unsigned int propertyCount = 0;
+            objc_property_t *properties = class_copyPropertyList(currentClass, &propertyCount);
+            for (unsigned int i = 0; i < propertyCount; i++) {
+                NSString *name = @(property_getName(properties[i]));
+                if (name.length == 0 || [seenKeys containsObject:name]) continue;
+                [seenKeys addObject:name];
+                @try {
+                    id value = [object valueForKey:name];
+                    dictionary[name] = [self jsonValueForModelObject:value depth:depth + 1 visited:visited];
+                } @catch (NSException *exception) {
+                    dictionary[name] = @{@"_error" : exception.name ?: @"读取失败"};
+                }
+            }
+            free(properties);
+
+            unsigned int ivarCount = 0;
+            Ivar *ivars = class_copyIvarList(currentClass, &ivarCount);
+            for (unsigned int i = 0; i < ivarCount; i++) {
+                NSString *ivarName = @(ivar_getName(ivars[i]));
+                NSString *key = [ivarName hasPrefix:@"_"] ? [ivarName substringFromIndex:1] : ivarName;
+                if (key.length == 0 || [seenKeys containsObject:key] || [seenKeys containsObject:ivarName]) continue;
+                [seenKeys addObject:key];
+                const char *type = ivar_getTypeEncoding(ivars[i]);
+                id value = nil;
+                BOOL readOK = NO;
+                @try {
+                    value = [object valueForKey:key];
+                    readOK = YES;
+                } @catch (NSException *exception) {
+                    if (type && type[0] == '@') {
+                        value = object_getIvar(object, ivars[i]);
+                        readOK = YES;
+                    }
+                }
+                if (readOK) {
+                    dictionary[key] = [self jsonValueForModelObject:value depth:depth + 1 visited:visited];
+                } else {
+                    dictionary[key] = @{@"_error" : @"读取失败", @"_type" : type ? @(type) : @""};
+                }
+            }
+            free(ivars);
+            currentClass = class_getSuperclass(currentClass);
+        }
+        result = dictionary;
+    }
+
+    [visited removeObject:pointer];
+    return result;
+}
+
+// mycode 导出整个 aweme model 为 JSON：命名沿用作者加日期，一个 aweme 一个文件，
+// 同名不覆盖自动加序号；文件存沙盒 Documents/DYYYAwemeModels 并弹分享框带出去
++ (void)exportAwemeModelJSON:(AWEAwemeModel *)model {
+    if (!model) {
+        [DYYYUtils showToast:@"没有可导出的模型"];
+        return;
+    }
+    NSString *fileNameMeta = [self fileNameMetaForAwemeModel:model] ?: @"aweme-model";
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+      id jsonObject = [self jsonValueForModelObject:model depth:0 visited:[NSMutableSet set]];
+      NSError *error = nil;
+      NSData *data = [NSJSONSerialization dataWithJSONObject:jsonObject
+                                                     options:NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys
+                                                       error:&error];
+      if (!data) {
+          dispatch_async(dispatch_get_main_queue(), ^{
+            [DYYYUtils showToast:[NSString stringWithFormat:@"模型导出失败：%@", error.localizedDescription ?: @"序列化失败"]];
+          });
+          return;
+      }
+
+      NSString *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+      NSString *directory = [documents stringByAppendingPathComponent:@"DYYYAwemeModels"];
+      [[NSFileManager defaultManager] createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:nil];
+
+      NSString *fileName = [fileNameMeta stringByAppendingPathExtension:@"json"];
+      NSString *path = [directory stringByAppendingPathComponent:fileName];
+      NSUInteger suffix = 2;
+      while ([[NSFileManager defaultManager] fileExistsAtPath:path]) {
+          fileName = [NSString stringWithFormat:@"%@-%lu.json", fileNameMeta, (unsigned long)suffix++];
+          path = [directory stringByAppendingPathComponent:fileName];
+      }
+
+      if (![data writeToFile:path atomically:YES]) {
+          dispatch_async(dispatch_get_main_queue(), ^{
+            [DYYYUtils showToast:@"模型文件写入失败"];
+          });
+          return;
+      }
+
+      dispatch_async(dispatch_get_main_queue(), ^{
+        UIViewController *topVC = [DYYYUtils topView];
+        if (!topVC) {
+            [DYYYUtils showToast:[NSString stringWithFormat:@"已保存到沙盒：%@", fileName]];
+            return;
+        }
+        UIActivityViewController *activityVC = [[UIActivityViewController alloc] initWithActivityItems:@[ [NSURL fileURLWithPath:path] ] applicationActivities:nil];
+        if (activityVC.popoverPresentationController) {
+            activityVC.popoverPresentationController.sourceView = topVC.view;
+            activityVC.popoverPresentationController.sourceRect = CGRectMake(topVC.view.bounds.size.width / 2, topVC.view.bounds.size.height / 2, 0, 0);
+        }
+        [topVC presentViewController:activityVC animated:YES completion:nil];
+      });
+    });
+}
+
 + (void)cancelAllDownloads {
     if (!NSThread.isMainThread) {
         dispatch_async(dispatch_get_main_queue(), ^{ [self cancelAllDownloads]; });

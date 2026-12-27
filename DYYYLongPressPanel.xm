@@ -114,10 +114,12 @@
     BOOL enableFilterKeyword = DYYYGetBool(@"DYYYLongPressFilterTitle");
     BOOL enableTimerClose = DYYYGetBool(@"DYYYLongPressTimerClose");
     BOOL enableCreateVideo = DYYYGetBool(@"DYYYLongPressCreateVideo");
+    // mycode 导出模型 JSON 开关
+    BOOL enableExportModelJSON = DYYYGetBool(@"DYYYLongPressExportModelJSON");
 
     // 检查是否有任何功能启用
     hasAnyFeatureEnabled = enableSaveVideo || enableSaveCover || enableSaveAudio || enableSaveCurrentImage || enableSaveAllImages || enableCopyText || enableCopyLink || enableApiDownload ||
-                           enableFilterUser || enableFilterKeyword || enableTimerClose || enableCreateVideo;
+                           enableFilterUser || enableFilterKeyword || enableTimerClose || enableCreateVideo || enableExportModelJSON;
 
     // 如果没有任何功能启用，仅使用官方按钮
     if (!hasAnyFeatureEnabled) {
@@ -391,6 +393,21 @@
           [panelManager dismissWithAnimation:YES completion:nil];
         };
         [viewModels addObject:audioViewModel];
+    }
+
+    // mycode 导出整个 aweme model 为 JSON 文件
+    if (enableExportModelJSON) {
+        AWELongPressPanelBaseViewModel *exportModelViewModel = [[%c(AWELongPressPanelBaseViewModel) alloc] init];
+        exportModelViewModel.awemeModel = self.awemeModel;
+        exportModelViewModel.actionType = 680;
+        exportModelViewModel.duxIconName = @"ic_boxarrowdownhigh_outlined";
+        exportModelViewModel.describeString = @"导出模型JSON";
+        exportModelViewModel.action = ^{
+          [DYYYManager exportAwemeModelJSON:self.awemeModel];
+          AWELongPressPanelManager *panelManager = [%c(AWELongPressPanelManager) shareInstance];
+          [panelManager dismissWithAnimation:YES completion:nil];
+        };
+        [viewModels addObject:exportModelViewModel];
     }
 
     // 创建视频功能
@@ -868,10 +885,12 @@
     BOOL enableFilterKeyword = DYYYGetBool(@"DYYYLongPressFilterTitle");
     BOOL enableTimerClose = DYYYGetBool(@"DYYYLongPressTimerClose");
     BOOL enableCreateVideo = DYYYGetBool(@"DYYYLongPressCreateVideo");
+    // mycode 导出模型 JSON 开关
+    BOOL enableExportModelJSON = DYYYGetBool(@"DYYYLongPressExportModelJSON");
 
     // 检查是否有任何功能启用
     hasAnyFeatureEnabled = enableSaveVideo || enableSaveCover || enableSaveAudio || enableSaveCurrentImage || enableSaveAllImages || enableCopyText || enableCopyLink || enableApiDownload ||
-                           enableFilterUser || enableFilterKeyword || enableTimerClose || enableCreateVideo;
+                           enableFilterUser || enableFilterKeyword || enableTimerClose || enableCreateVideo || enableExportModelJSON;
 
     if (!hasAnyFeatureEnabled) {
         return originalArray;
@@ -1148,6 +1167,21 @@
           [panelManager dismissWithAnimation:YES completion:nil];
         };
         [viewModels addObject:audioViewModel];
+    }
+
+    // mycode 导出整个 aweme model 为 JSON 文件
+    if (enableExportModelJSON) {
+        AWELongPressPanelBaseViewModel *exportModelViewModel = [[%c(AWELongPressPanelBaseViewModel) alloc] init];
+        exportModelViewModel.awemeModel = self.awemeModel;
+        exportModelViewModel.actionType = 680;
+        exportModelViewModel.duxIconName = @"ic_boxarrowdownhigh_outlined";
+        exportModelViewModel.describeString = @"导出模型JSON";
+        exportModelViewModel.action = ^{
+          [DYYYManager exportAwemeModelJSON:self.awemeModel];
+          AWELongPressPanelManager *panelManager = [%c(AWELongPressPanelManager) shareInstance];
+          [panelManager dismissWithAnimation:YES completion:nil];
+        };
+        [viewModels addObject:exportModelViewModel];
     }
 
     // 创建视频功能

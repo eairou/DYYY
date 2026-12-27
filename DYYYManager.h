@@ -67,6 +67,9 @@
 // mycode 保存音频，无声视频优先分离音频，否则用音乐链接
 + (void)downloadAudioForAwemeModel:(AWEAwemeModel *)model;
 
+// mycode 导出整个 aweme model 为 JSON 文件，命名按作者加日期，一个 aweme 一个文件
++ (void)exportAwemeModelJSON:(AWEAwemeModel *)model;
+
 /**
  * 带进度的媒体下载
  * @param url 媒体URL

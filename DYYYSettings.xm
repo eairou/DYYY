@@ -2683,6 +2683,12 @@ void showDYYYSettingsVC(UIViewController *rootVC, BOOL hasAgreed) {
             @"detail" : @"",
             @"cellType" : @6,
             @"imageName" : @"ic_boxarrowdown_outlined"},
+          // mycode 长按面板导出模型 JSON 开关
+          @{@"identifier" : @"DYYYLongPressExportModelJSON",
+            @"title" : @"长按导出模型JSON",
+            @"detail" : @"",
+            @"cellType" : @6,
+            @"imageName" : @"ic_boxarrowdown_outlined"},
           @{@"identifier" : @"DYYYLongPressSaveCurrentImage",
             @"title" : @"长按保存当前图片",
             @"detail" : @"",
