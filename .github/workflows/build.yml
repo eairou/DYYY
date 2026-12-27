@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - main
-      # mycode: 审查分支推送也触发构建，合并前先验证
+      # mycode: 审查分支推送也触发构建，合并前先验证（2026-12-27 晚重推）
       - 'muse/**'
     paths:
       - '.github/workflows/build.yml'
