@@ -61,8 +61,9 @@ typedef NS_ENUM(NSUInteger, DYEdgeMode) {
 
 @interface AWEURLModel : NSObject
 @property(nonatomic, copy) NSArray *originURLList;
-@property(nonatomic, assign) NSInteger imageWidth;
-@property(nonatomic, assign) NSInteger imageHeight;
+// mycode 宽高实际为 CGFloat（旧版头文件已注明），上游声明 NSInteger 会读出垃圾大数
+@property(nonatomic, assign) CGFloat imageWidth;
+@property(nonatomic, assign) CGFloat imageHeight;
 // mycode 多画质下载需要文件大小，宿主模型自带该字段
 @property(nonatomic, assign) CGFloat sizeByte;
 @property(nonatomic, copy) NSString *URLKey;
