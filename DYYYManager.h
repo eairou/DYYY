@@ -11,6 +11,9 @@
  * 处理UI、媒体下载、保存和视频合成等功能
  */
 @interface DYYYManager : NSObject
++ (void)setAlbumDescriptionContextWithAwemeModel:(AWEAwemeModel *)model;
++ (NSString *)albumDescriptionForAwemeModel:(AWEAwemeModel *)model;
++ (void)saveMedia:(NSURL *)mediaURL mediaType:(MediaType)mediaType albumDescription:(NSString *)albumDescription completion:(void (^)(BOOL success))completion;
 
 #pragma mark - 属性和基础方法
 // 存储文件类型
@@ -32,10 +35,6 @@
  */
 + (void)saveMedia:(NSURL *)mediaURL mediaType:(MediaType)mediaType completion:(void (^)(BOOL success))completion;
 
-+ (void)setNameMeta:(NSString *)namemeta;
-+ (void)showQualityOptions:(NSArray *)qualityURLPairs audioURL:(NSURL *)audioURL;
-
-
 /**
  * 保存实况照片
  * @param imageSourcePath 图片源路径
@@ -51,6 +50,22 @@
  * @param completion 完成回调
  */
 + (void)downloadMedia:(NSURL *)url mediaType:(MediaType)mediaType audio:(NSURL *)audioURL completion:(void (^)(BOOL success))completion;
+
+// mycode 带命名信息的下载，命名随任务传递，存相册时写入原始文件名
++ (void)downloadMedia:(NSURL *)url
+            mediaType:(MediaType)mediaType
+                audio:(NSURL *)audioURL
+         fileNameMeta:(NSString *)fileNameMeta
+           completion:(void (^)(BOOL success))completion;
+
+// mycode 按作者昵称、ID 与发布日期生成下载命名（不含扩展名）
++ (NSString *)fileNameMetaForAwemeModel:(AWEAwemeModel *)model;
+
+// mycode 收集全部画质弹选择框，无声视频自动带分离音频合成
++ (void)showVideoQualityOptionsForAwemeModel:(AWEAwemeModel *)model;
+
+// mycode 保存音频，无声视频优先分离音频，否则用音乐链接
++ (void)downloadAudioForAwemeModel:(AWEAwemeModel *)model;
 
 /**
  * 带进度的媒体下载
@@ -113,6 +128,9 @@
  * @param imageURLs 图片URL数组
  */
 + (void)downloadAllImages:(NSMutableArray *)imageURLs;
+
+// mycode 带命名信息的批量图片下载，文件名自动加序号
++ (void)downloadAllImages:(NSMutableArray *)imageURLs fileNameMeta:(NSString *)fileNameMeta;
 
 /**
  * 带进度的批量图片下载

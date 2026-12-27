@@ -381,11 +381,149 @@ static BOOL DYYYUtilsWriteStaticImageToGIF(UIImage *image, NSURL *gifURL) {
 @interface DYYYUtils ()
 + (NSString *)fallbackLocationFromIPAttribution:(AWEAwemeModel *)model;
 + (NSString *)displayLocationForGeoNamesError:(NSError *)error model:(AWEAwemeModel *)model;
++ (id)dyyy_safeValueForKey:(NSString *)key fromObject:(id)object;
++ (BOOL)dyyy_objectContainsMeaningfulAdPayload:(id)object;
 @end
 
 @implementation DYYYUtils
 
 static const void *kCurrentIPRequestCityCodeKey = &kCurrentIPRequestCityCodeKey;
+
+#pragma mark - Public Model Filtering Utilities (公共模型过滤工具)
+
++ (id)dyyy_safeValueForKey:(NSString *)key fromObject:(id)object {
+    if (!object || key.length == 0) {
+        return nil;
+    }
+
+    @try {
+        return [object valueForKey:key];
+    } @catch (__unused NSException *exception) {
+        return nil;
+    }
+}
+
++ (BOOL)dyyy_objectContainsMeaningfulAdPayload:(id)object {
+    if (!object || object == [NSNull null]) {
+        return NO;
+    }
+    if ([object isKindOfClass:[NSString class]]) {
+        NSString *value = [(NSString *)object stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        return value.length > 0 &&
+               ![value isEqualToString:@"{}"] &&
+               ![value isEqualToString:@"[]"] &&
+               ![value isEqualToString:@"null"];
+    }
+    if ([object isKindOfClass:[NSData class]]) {
+        return [(NSData *)object length] > 0;
+    }
+    if ([object isKindOfClass:[NSDictionary class]] || [object isKindOfClass:[NSArray class]]) {
+        return [object count] > 0;
+    }
+    if ([object isKindOfClass:[NSNumber class]]) {
+        return [(NSNumber *)object boolValue];
+    }
+    return NO;
+}
+
++ (BOOL)isAdvertisementAwemeModel:(id)model {
+    Class awemeModelClass = NSClassFromString(@"AWEAwemeModel");
+    if (!model || !awemeModelClass || ![model isKindOfClass:awemeModelClass]) {
+        return NO;
+    }
+
+    // 仅信任抖音模型自身明确的广告布尔判定，避免把常驻的广告能力占位对象误当成广告。
+    for (NSString *selectorName in @[ @"checkIsAd", @"isHardAdModel", @"isHardAd", @"isAds" ]) {
+        SEL selector = NSSelectorFromString(selectorName);
+        if ([model respondsToSelector:selector]) {
+            BOOL (*sendBool)(id, SEL) = (BOOL (*)(id, SEL))objc_msgSend;
+            if (sendBool(model, selector)) {
+                return YES;
+            }
+        }
+    }
+
+    return NO;
+}
+
++ (BOOL)isAdvertisementContainerModel:(id)model {
+    if ([self isAdvertisementAwemeModel:model]) {
+        return YES;
+    }
+
+    Class searchModelClass = NSClassFromString(@"AWEGeneralSearchModel");
+    if (!searchModelClass || ![model isKindOfClass:searchModelClass]) {
+        return NO;
+    }
+
+    // 搜索模型中的模块、卡片名和卡片类型在正常作品中也可能作为能力占位常驻，不能单独作为广告证据。
+    id dynamicPatch = [self dyyy_safeValueForKey:@"commonDynamicPatchModel" fromObject:model];
+    id isAdValue = [self dyyy_safeValueForKey:@"is_ad" fromObject:dynamicPatch];
+    if ([isAdValue respondsToSelector:@selector(boolValue)] && [isAdValue boolValue]) {
+        return YES;
+    }
+
+    for (NSString *selectorName in @[ @"aweme", @"awemeInVideoFeed" ]) {
+        SEL selector = NSSelectorFromString(selectorName);
+        if (![model respondsToSelector:selector]) {
+            continue;
+        }
+        id (*sendObject)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+        if ([self isAdvertisementAwemeModel:sendObject(model, selector)]) {
+            return YES;
+        }
+    }
+
+    return NO;
+}
+
++ (NSArray *)arrayByRemovingAdvertisements:(id)array {
+    if (![[NSUserDefaults standardUserDefaults] boolForKey:@"DYYYNoAds"] || ![array isKindOfClass:[NSArray class]]) {
+        return array;
+    }
+
+    NSArray *source = (NSArray *)array;
+    NSMutableArray *filtered = [NSMutableArray arrayWithCapacity:source.count];
+    for (id model in source) {
+        if (![self isAdvertisementContainerModel:model]) {
+            [filtered addObject:model];
+        }
+    }
+
+    if (filtered.count == source.count) {
+        return array;
+    }
+    return [array isKindOfClass:[NSMutableArray class]] ? filtered : [filtered copy];
+}
+
++ (BOOL)isAdvertisementRawData:(id)rawData {
+    if (![rawData isKindOfClass:[NSDictionary class]]) {
+        return NO;
+    }
+
+    NSDictionary *dictionary = (NSDictionary *)rawData;
+    for (NSString *flagKey in @[ @"is_ads", @"is_ad" ]) {
+        id value = dictionary[flagKey];
+        if ([value respondsToSelector:@selector(boolValue)] && [value boolValue]) {
+            return YES;
+        }
+    }
+
+    // 仅检查名称本身就代表广告原始载荷的字段；普通作品也可能带有通用 ad_info 能力配置。
+    for (NSString *payloadKey in @[ @"aweme_raw_ad", @"raw_ad_data" ]) {
+        if ([self dyyy_objectContainsMeaningfulAdPayload:dictionary[payloadKey]]) {
+            return YES;
+        }
+    }
+
+    for (NSString *containerKey in @[ @"aweme", @"aweme_info", @"item", @"common_dynamic_patch_model" ]) {
+        if ([self isAdvertisementRawData:dictionary[containerKey]]) {
+            return YES;
+        }
+    }
+
+    return NO;
+}
 
 static NSString *DYYYJSONStringFromObject(id object) {
     if (!object) {
@@ -402,6 +540,51 @@ static NSString *DYYYJSONStringFromObject(id object) {
     }
 
     return [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding];
+}
+
+static NSString *DYYYDisplayLocationFromGeoNamesInfo(NSDictionary *locationInfo) {
+    if (![locationInfo isKindOfClass:[NSDictionary class]]) {
+        return nil;
+    }
+
+    NSString *countryName = locationInfo[@"countryName"];
+    NSString *adminName1 = locationInfo[@"adminName1"];
+    NSString *localName = locationInfo[@"name"];
+
+    if (![countryName isKindOfClass:[NSString class]]) {
+        countryName = nil;
+    }
+    if (![adminName1 isKindOfClass:[NSString class]]) {
+        adminName1 = nil;
+    }
+    if (![localName isKindOfClass:[NSString class]]) {
+        localName = nil;
+    }
+
+    if (countryName.length > 0) {
+        if (adminName1.length > 0 && localName.length > 0 && ![countryName isEqualToString:localName]) {
+            if ([adminName1 isEqualToString:localName]) {
+                return [NSString stringWithFormat:@"%@ %@", countryName, localName];
+            }
+            return [NSString stringWithFormat:@"%@ %@ %@", countryName, adminName1, localName];
+        }
+        if (localName.length > 0 && ![countryName isEqualToString:localName]) {
+            return [NSString stringWithFormat:@"%@ %@", countryName, localName];
+        }
+        if (adminName1.length > 0 && ![countryName isEqualToString:adminName1]) {
+            return [NSString stringWithFormat:@"%@ %@", countryName, adminName1];
+        }
+        return countryName;
+    }
+
+    if (localName.length > 0) {
+        return localName;
+    }
+    if (adminName1.length > 0) {
+        return adminName1;
+    }
+
+    return nil;
 }
 
 static void DYYYApplyDisplayLocationToLabel(UILabel *label, NSString *displayLocation, NSString *colorHexString) {
@@ -481,22 +664,7 @@ static void DYYYApplyDisplayLocationToLabel(UILabel *label, NSString *displayLoc
 
         // 3. 处理缓存数据或发起网络请求
         if (cachedData) {
-            NSString *countryName = cachedData[@"countryName"];
-            NSString *adminName1 = cachedData[@"adminName1"];
-            NSString *localName = cachedData[@"name"];
-            NSString *displayLocation = @"未知";
-
-            if (countryName.length > 0) {
-                if (adminName1.length > 0 && localName.length > 0 && ![countryName isEqualToString:@"中国"] && ![countryName isEqualToString:localName]) {
-                    displayLocation = [NSString stringWithFormat:@"%@ %@ %@", countryName, adminName1, localName];
-                } else if (localName.length > 0 && ![countryName isEqualToString:localName]) {
-                    displayLocation = [NSString stringWithFormat:@"%@ %@", countryName, localName];
-                } else {
-                    displayLocation = countryName;
-                }
-            } else if (localName.length > 0) {
-                displayLocation = localName;
-            }
+            NSString *displayLocation = DYYYDisplayLocationFromGeoNamesInfo(cachedData) ?: @"未知";
 
             if (displayLocation.length == 0 || [displayLocation isEqualToString:@"未知"]) {
                 NSString *fallbackLocation = [DYYYUtils fallbackLocationFromIPAttribution:model];
@@ -530,21 +698,10 @@ static void DYYYApplyDisplayLocationToLabel(UILabel *label, NSString *displayLoc
                                         }
                                     } else if (locationInfo) {
                                         BOOL shouldCacheLocation = NO;
-                                        NSString *countryName = locationInfo[@"countryName"];
-                                        NSString *adminName1 = locationInfo[@"adminName1"];
-                                        NSString *localName = locationInfo[@"name"];
 
-                                        if (countryName.length > 0) {
-                                            if (adminName1.length > 0 && localName.length > 0 && ![countryName isEqualToString:@"中国"] && ![countryName isEqualToString:localName]) {
-                                                displayLocation = [NSString stringWithFormat:@"%@ %@ %@", countryName, adminName1, localName];
-                                            } else if (localName.length > 0 && ![countryName isEqualToString:localName]) {
-                                                displayLocation = [NSString stringWithFormat:@"%@ %@", countryName, localName];
-                                            } else {
-                                                displayLocation = countryName;
-                                            }
-                                            shouldCacheLocation = YES;
-                                        } else if (localName.length > 0) {
-                                            displayLocation = localName;
+                                        NSString *resolvedLocation = DYYYDisplayLocationFromGeoNamesInfo(locationInfo);
+                                        if (resolvedLocation.length > 0) {
+                                            displayLocation = resolvedLocation;
                                             shouldCacheLocation = YES;
                                         }
 
@@ -900,46 +1057,59 @@ static void DYYYApplyDisplayLocationToLabel(UILabel *label, NSString *displayLoc
     }
 }
 
-+ (BOOL)isDarkMode {
++ (BOOL)usesDouyinLightBackground {
     Class themeManagerClass = NSClassFromString(@"AWEUIThemeManager");
-    if (!themeManagerClass) {
-        return NO;
-    }
-
     SEL isLightThemeSEL = NSSelectorFromString(@"isLightTheme");
-    if ([themeManagerClass respondsToSelector:isLightThemeSEL]) {
-        BOOL isLightTheme = ((BOOL (*)(id, SEL))objc_msgSend)(themeManagerClass, isLightThemeSEL);
-        return !isLightTheme;
+    if (themeManagerClass && [themeManagerClass respondsToSelector:isLightThemeSEL]) {
+        return ((BOOL (*)(id, SEL))objc_msgSend)(themeManagerClass, isLightThemeSEL);
     }
 
     id themeManager = nil;
     SEL sharedManagerSEL = NSSelectorFromString(@"sharedManager");
     SEL sharedInstanceSEL = NSSelectorFromString(@"sharedInstance");
-    if ([themeManagerClass respondsToSelector:sharedManagerSEL]) {
+    if (themeManagerClass && [themeManagerClass respondsToSelector:sharedManagerSEL]) {
         themeManager = [themeManagerClass performSelector:sharedManagerSEL];
-    } else if ([themeManagerClass respondsToSelector:sharedInstanceSEL]) {
+    } else if (themeManagerClass && [themeManagerClass respondsToSelector:sharedInstanceSEL]) {
         themeManager = [themeManagerClass performSelector:sharedInstanceSEL];
     }
 
     if (themeManager) {
         if ([themeManager respondsToSelector:isLightThemeSEL]) {
-            BOOL isLightTheme = ((BOOL (*)(id, SEL))objc_msgSend)(themeManager, isLightThemeSEL);
-            return !isLightTheme;
+            return ((BOOL (*)(id, SEL))objc_msgSend)(themeManager, isLightThemeSEL);
         }
 
         @try {
             id lightThemeValue = [themeManager valueForKey:@"isLightTheme"];
             if ([lightThemeValue respondsToSelector:@selector(boolValue)]) {
-                return ![lightThemeValue boolValue];
+                return [lightThemeValue boolValue];
             }
         } @catch (NSException *exception) {
         }
+    }
+
+    if (@available(iOS 13.0, *)) {
+        return [UIScreen mainScreen].traitCollection.userInterfaceStyle != UIUserInterfaceStyleDark;
+    }
+
+    return YES;
+}
+
++ (BOOL)isDarkMode {
+    if (![self usesDouyinLightBackground]) {
+        return YES;
     }
 
     return NO;
 }
 
 #pragma mark - Public File Management (公共文件管理)
+
++ (NSURL *)uniqueTemporaryFileURLWithFileName:(NSString *)fileName {
+    NSString *name = fileName.lastPathComponent;
+    if (name.length == 0 || [name isEqualToString:@"/"] || [name isEqualToString:@"."] || [name isEqualToString:@".."]) name = @"media";
+    NSString *uniqueName = [NSString stringWithFormat:@"DYYY_%@_%@", NSUUID.UUID.UUIDString, name];
+    return [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:uniqueName]];
+}
 
 + (NSString *)formattedSize:(unsigned long long)size {
     NSString *dataSizeString;
@@ -1406,7 +1576,6 @@ static void DYYYApplyDisplayLocationToLabel(UILabel *label, NSString *displayLoc
       NSData *audioData = [NSData dataWithContentsOfURL:audioURL];
       if (!audioData) {
           dispatch_async(dispatch_get_main_queue(), ^{
-[DYYYUtils showToast:@"音频下载失败"];
             if (completion) {
                 completion(NO, nil);
             }
@@ -1414,27 +1583,15 @@ static void DYYYApplyDisplayLocationToLabel(UILabel *label, NSString *displayLoc
           return;
       }
 
-// 获取文件名并检查是否已有后缀
-NSString *lastPathComponent = audioURL.lastPathComponent;
-NSString *audioFilename = lastPathComponent;
-
-// 获取文件后缀
-NSString *fileExtension = [audioFilename pathExtension];
-if (fileExtension.length == 0) {
-    // 如没有后缀，添加 ".m4a"
-    audioFilename = [audioFilename stringByAppendingPathExtension:@"m4a"];
-}
-
-// 生成完整缓存路径
-NSString *audioPath = [DYYYUtils cachePathForFilename:[NSString stringWithFormat:@"temp_%@", audioFilename]];
-NSURL *audioFile = [NSURL fileURLWithPath:audioPath];
-
-
-      //NSString *audioPath = [DYYYUtils cachePathForFilename:[NSString stringWithFormat:@"temp_%@", audioURL.lastPathComponent]];
-      //NSURL *audioFile = [NSURL fileURLWithPath:audioPath];
+      // mycode 分离音频链接可能无扩展名，补 m4a 后缀再合成
+      NSString *audioFileName = audioURL.lastPathComponent.length > 0 ? audioURL.lastPathComponent : @"audio";
+      if (audioFileName.pathExtension.length == 0) {
+          audioFileName = [audioFileName stringByAppendingPathExtension:@"m4a"];
+      }
+      NSString *audioPath = [DYYYUtils cachePathForFilename:[NSString stringWithFormat:@"temp_%@", audioFileName]];
+      NSURL *audioFile = [NSURL fileURLWithPath:audioPath];
       if (![audioData writeToURL:audioFile atomically:YES]) {
           dispatch_async(dispatch_get_main_queue(), ^{
-[DYYYUtils showToast:@"音频写入本地失败"];
             if (completion) {
                 completion(NO, nil);
             }
@@ -2140,6 +2297,342 @@ static os_unfair_lock _staticColorCreationLock = OS_UNFAIR_LOCK_INIT;
     return NSOrderedSame;
 }
 
+#pragma mark - Debug Utilities (调试工具)
+
+static NSString *DYYYSafeDescription(id _Nullable obj) {
+    if (!obj) {
+        return @"";
+    }
+    NSString *desc = nil;
+    @try {
+        desc = [obj description];
+    } @catch (NSException *e) {
+        return @"<desc-exception>";
+    }
+    if (desc.length > 200) {
+        desc = [desc substringToIndex:200];
+    }
+    desc = [desc stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+    desc = [desc stringByReplacingOccurrencesOfString:@"\r" withString:@" "];
+    return desc;
+}
+
+static void DYYYAppendViewTree(UIView *view, NSMutableString *buffer, NSUInteger depth) {
+    if (!view || !buffer) {
+        return;
+    }
+
+    NSMutableString *indent = [NSMutableString string];
+    for (NSUInteger i = 0; i < depth; i++) {
+        [indent appendString:@"  "];
+    }
+
+    CGRect frame = view.frame;
+    NSString *className = NSStringFromClass([view class]);
+    NSString *accessibility = view.accessibilityLabel ?: @"";
+    NSString *extra = @"";
+
+    if ([view isKindOfClass:[UILabel class]]) {
+        NSString *text = ((UILabel *)view).text ?: @"";
+        extra = [NSString stringWithFormat:@" text=\"%@\"", DYYYSafeDescription(text)];
+    } else if ([view isKindOfClass:[UIButton class]]) {
+        NSString *title = [((UIButton *)view) titleForState:UIControlStateNormal] ?: @"";
+        extra = [NSString stringWithFormat:@" title=\"%@\"", DYYYSafeDescription(title)];
+    } else if ([view isKindOfClass:[UIImageView class]]) {
+        UIImage *image = ((UIImageView *)view).image;
+        if (image) {
+            extra = [NSString stringWithFormat:@" image=%@x%@",
+                     @(image.size.width), @(image.size.height)];
+        }
+    }
+
+    [buffer appendFormat:@"%@<%@: %p> frame={%.1f,%.1f,%.1f,%.1f} alpha=%.2f hidden=%d uie=%d tag=%ld a11y=\"%@\"%@\n",
+     indent,
+     className,
+     view,
+     frame.origin.x, frame.origin.y, frame.size.width, frame.size.height,
+     view.alpha,
+     view.hidden,
+     view.userInteractionEnabled,
+     (long)view.tag,
+     DYYYSafeDescription(accessibility),
+     extra];
+
+    for (UIView *subview in view.subviews) {
+        DYYYAppendViewTree(subview, buffer, depth + 1);
+    }
+}
+
++ (void)dumpAllWindowsViewTreeToFile:(NSString *)filePath {
+    if (filePath.length == 0) {
+        return;
+    }
+
+    // 快照在主线程采集（UIView 属性只能在主线程读取）
+    NSMutableString *buffer = [NSMutableString stringWithCapacity:64 * 1024];
+    NSDate *now = [NSDate date];
+    NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
+    formatter.dateFormat = @"yyyy-MM-dd HH:mm:ss.SSS";
+    [buffer appendFormat:@"# DYYY view tree dump @ %@\n", [formatter stringFromDate:now]];
+
+    NSArray<UIWindow *> *windows = [UIApplication sharedApplication].windows;
+    [buffer appendFormat:@"# windows count = %lu\n\n", (unsigned long)windows.count];
+    NSUInteger windowIndex = 0;
+    for (UIWindow *window in windows) {
+        [buffer appendFormat:@"==== Window[%lu] %@ keyWindow=%d level=%.1f hidden=%d alpha=%.2f ====\n",
+         (unsigned long)windowIndex,
+         NSStringFromClass([window class]),
+         window.isKeyWindow,
+         (double)window.windowLevel,
+         window.hidden,
+         window.alpha];
+        DYYYAppendViewTree(window, buffer, 0);
+        [buffer appendString:@"\n"];
+        windowIndex++;
+    }
+
+    NSString *targetPath = filePath;
+
+    // 后台线程写入，避免阻塞 UI
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSError *writeError = nil;
+        BOOL ok = [buffer writeToFile:targetPath
+                           atomically:YES
+                             encoding:NSUTF8StringEncoding
+                                error:&writeError];
+        if (!ok) {
+            // sandbox 环境下 /var/mobile 可能不可写，fallback 到 Documents
+            NSString *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+            if (documents) {
+                NSString *fallback = [documents stringByAppendingPathComponent:[targetPath lastPathComponent]];
+                NSError *fallbackError = nil;
+                BOOL fallbackOK = [buffer writeToFile:fallback
+                                           atomically:YES
+                                             encoding:NSUTF8StringEncoding
+                                                error:&fallbackError];
+                NSLog(@"[DYYY] dump view tree fallback to %@ ok=%d err=%@", fallback, fallbackOK, fallbackError);
+            } else {
+                NSLog(@"[DYYY] dump view tree failed: %@", writeError);
+            }
+        } else {
+            NSLog(@"[DYYY] dump view tree to %@ size=%lu", targetPath, (unsigned long)buffer.length);
+        }
+    });
+}
+
+
+#pragma mark - 相册作品说明元数据
+
++ (NSString *)authorProfileURL:(AWEUserModel *)author {
+    if (!author) {
+        return nil;
+    }
+
+    if ([author respondsToSelector:@selector(secUserID)]) {
+        NSString *secUserID = author.secUserID;
+        if ([secUserID isKindOfClass:[NSString class]] && secUserID.length > 0) {
+            return [NSString stringWithFormat:@"https://www.douyin.com/user/%@", secUserID];
+        }
+    }
+
+    return nil;
+}
+
++ (NSString *)compactAlbumURL:(NSString *)rawURL {
+    if (![rawURL isKindOfClass:[NSString class]] || rawURL.length == 0) {
+        return nil;
+    }
+
+    NSURLComponents *components = [NSURLComponents componentsWithString:rawURL];
+    NSString *scheme = components.scheme.lowercaseString;
+    NSString *host = components.host.lowercaseString;
+    NSString *path = components.percentEncodedPath.length > 0 ? components.percentEncodedPath : components.path;
+    if (![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"]) {
+        return nil;
+    }
+    if (host.length == 0 || path.length == 0 || ![path hasPrefix:@"/"]) {
+        return nil;
+    }
+
+    // 只保留协议、域名和路径，明确丢弃 query 与 fragment，避免把分享追踪参数写入相册。
+    return [NSString stringWithFormat:@"%@://%@%@", scheme, host, path];
+}
+
++ (NSString *)albumDescriptionForAwemeModel:(AWEAwemeModel *)awemeModel authorProfileURL:(NSString *)authorProfileURL workURL:(NSString *)workURL {
+    if (!awemeModel) {
+        return nil;
+    }
+
+    NSMutableArray<NSString *> *fields = [NSMutableArray array];
+    AWEUserModel *author = awemeModel.author;
+    NSString *nickname = author.nickname;
+    if ([nickname isKindOfClass:[NSString class]] && nickname.length > 0) {
+        [fields addObject:[NSString stringWithFormat:@"抖音作者：%@", nickname]];
+    }
+
+    NSString *displayID = nil;
+    if ([author respondsToSelector:@selector(uniqueIDForShow)]) {
+        displayID = [author uniqueIDForShow];
+    }
+    if (![displayID isKindOfClass:[NSString class]] || displayID.length == 0) {
+        if ([author respondsToSelector:@selector(tiktokDisplayID)]) {
+            displayID = [author tiktokDisplayID];
+        }
+    }
+    if (![displayID isKindOfClass:[NSString class]] || displayID.length == 0) {
+        displayID = author.shortID;
+    }
+    if ([displayID isKindOfClass:[NSString class]] && displayID.length > 0) {
+        [fields addObject:[NSString stringWithFormat:@"作者 ID：%@", displayID]];
+    }
+
+    NSString *resolvedAuthorProfileURL = authorProfileURL.length > 0 ? authorProfileURL : [self authorProfileURL:author];
+    if ([resolvedAuthorProfileURL isKindOfClass:[NSString class]] && resolvedAuthorProfileURL.length > 0) {
+        [fields addObject:[NSString stringWithFormat:@"作者主页：%@", resolvedAuthorProfileURL]];
+    }
+
+    NSString *caption = nil;
+    if ([awemeModel respondsToSelector:@selector(caption)]) {
+        caption = awemeModel.caption;
+    }
+    if (![caption isKindOfClass:[NSString class]] || caption.length == 0) {
+        caption = awemeModel.descriptionString;
+    }
+    if ([caption isKindOfClass:[NSString class]] && caption.length > 0) {
+        [fields addObject:[NSString stringWithFormat:@"作品文案：%@", caption]];
+    }
+
+    NSString *resolvedWorkURL = [self compactAlbumURL:workURL.length > 0 ? workURL : awemeModel.shareURL];
+    if ([resolvedWorkURL isKindOfClass:[NSString class]] && resolvedWorkURL.length > 0) {
+        [fields addObject:[NSString stringWithFormat:@"作品链接：%@", resolvedWorkURL]];
+    }
+
+    NSNumber *createTime = awemeModel.createTime;
+    if ([createTime isKindOfClass:[NSNumber class]] && createTime.doubleValue > 0) {
+        static NSDateFormatter *formatter = nil;
+        static dispatch_once_t onceToken;
+        dispatch_once(&onceToken, ^{
+          formatter = [[NSDateFormatter alloc] init];
+          formatter.dateFormat = @"yyyy-MM-dd HH:mm:ss";
+          formatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        });
+        NSDate *date = [NSDate dateWithTimeIntervalSince1970:createTime.doubleValue];
+        [fields addObject:[NSString stringWithFormat:@"发布时间：%@", [formatter stringFromDate:date]]];
+    }
+
+    if (fields.count == 0) {
+        return nil;
+    }
+    return [fields componentsJoinedByString:@"\n"];
+}
+
+
++ (NSURL *)temporaryImageURLByEmbeddingDescription:(NSString *)albumDescription intoImageAtURL:(NSURL *)imageURL {
+    if (albumDescription.length == 0 || !imageURL) {
+        return nil;
+    }
+
+    CGImageSourceRef source = CGImageSourceCreateWithURL((CFURLRef)imageURL, NULL);
+    if (!source) {
+        return nil;
+    }
+
+    CFStringRef sourceType = CGImageSourceGetType(source);
+    NSString *outputName = [NSString stringWithFormat:@"dyyy_desc_%@.%@", [NSUUID UUID].UUIDString, imageURL.pathExtension.length > 0 ? imageURL.pathExtension : @"jpg"];
+    NSURL *outputURL = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:outputName];
+
+    CGImageDestinationRef destination = CGImageDestinationCreateWithURL((CFURLRef)outputURL, sourceType ?: kUTTypeJPEG, 1, NULL);
+    if (!destination) {
+        CFRelease(source);
+        return nil;
+    }
+
+    NSDictionary *existingProperties = (__bridge_transfer NSDictionary *)CGImageSourceCopyPropertiesAtIndex(source, 0, NULL);
+    NSMutableDictionary *properties = existingProperties ? [existingProperties mutableCopy] : [NSMutableDictionary dictionary];
+
+    NSMutableDictionary *tiff = [properties[(NSString *)kCGImagePropertyTIFFDictionary] mutableCopy] ?: [NSMutableDictionary dictionary];
+    tiff[(NSString *)kCGImagePropertyTIFFImageDescription] = albumDescription;
+    properties[(NSString *)kCGImagePropertyTIFFDictionary] = tiff;
+
+    NSMutableDictionary *iptc = [properties[(NSString *)kCGImagePropertyIPTCDictionary] mutableCopy] ?: [NSMutableDictionary dictionary];
+    iptc[(NSString *)kCGImagePropertyIPTCCaptionAbstract] = albumDescription;
+    properties[(NSString *)kCGImagePropertyIPTCDictionary] = iptc;
+
+    NSMutableDictionary *exif = [properties[(NSString *)kCGImagePropertyExifDictionary] mutableCopy] ?: [NSMutableDictionary dictionary];
+    exif[(NSString *)kCGImagePropertyExifUserComment] = albumDescription;
+    properties[(NSString *)kCGImagePropertyExifDictionary] = exif;
+
+    CGImageDestinationAddImageFromSource(destination, source, 0, (CFDictionaryRef)properties);
+    BOOL finalized = CGImageDestinationFinalize(destination);
+
+    CFRelease(destination);
+    CFRelease(source);
+
+    if (!finalized) {
+        [[NSFileManager defaultManager] removeItemAtPath:outputURL.path error:nil];
+        return nil;
+    }
+    return outputURL;
+}
+
++ (NSArray<AVMetadataItem *> *)metadataItemsByAppendingDescription:(NSString *)albumDescription toItems:(NSArray<AVMetadataItem *> *)items {
+    NSMutableArray<AVMetadataItem *> *result = items ? [items mutableCopy] : [NSMutableArray array];
+    if (albumDescription.length == 0) {
+        return result;
+    }
+
+    AVMutableMetadataItem *quickTimeItem = [AVMutableMetadataItem metadataItem];
+    quickTimeItem.keySpace = AVMetadataKeySpaceQuickTimeMetadata;
+    quickTimeItem.key = AVMetadataQuickTimeMetadataKeyDescription;
+    quickTimeItem.value = albumDescription;
+    [result addObject:quickTimeItem];
+
+    AVMutableMetadataItem *commonItem = [AVMutableMetadataItem metadataItem];
+    commonItem.keySpace = AVMetadataKeySpaceCommon;
+    commonItem.key = AVMetadataCommonKeyDescription;
+    commonItem.value = albumDescription;
+    [result addObject:commonItem];
+
+    return result;
+}
+
++ (void)writeDescription:(NSString *)albumDescription toVideoAtURL:(NSURL *)videoURL completion:(void (^)(NSURL *outputURL))completion {
+    void (^report)(NSURL *) = ^(NSURL *outputURL) {
+        if (completion) {
+            completion(outputURL);
+        }
+    };
+
+    if (albumDescription.length == 0 || !videoURL) {
+        report(nil);
+        return;
+    }
+
+    AVURLAsset *sourceAsset = [AVURLAsset URLAssetWithURL:videoURL options:nil];
+    AVAssetExportSession *export = [[AVAssetExportSession alloc] initWithAsset:sourceAsset presetName:AVAssetExportPresetPassthrough];
+    if (!export || ![export.supportedFileTypes containsObject:AVFileTypeQuickTimeMovie]) {
+        report(nil);
+        return;
+    }
+
+    NSString *outputName = [NSString stringWithFormat:@"dyyy_desc_%@.mov", [NSUUID UUID].UUIDString];
+    NSURL *outputURL = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:outputName];
+    [[NSFileManager defaultManager] removeItemAtPath:outputURL.path error:nil];
+
+    // 直通封装：只重写容器和元数据，不重新编码，画质与体积都不变。
+    export.outputURL = outputURL;
+    export.outputFileType = AVFileTypeQuickTimeMovie;
+    export.metadata = [self metadataItemsByAppendingDescription:albumDescription toItems:sourceAsset.metadata];
+
+    [export exportAsynchronouslyWithCompletionHandler:^{
+      if (export.status == AVAssetExportSessionStatusCompleted) {
+          report(outputURL);
+          return;
+      }
+      [[NSFileManager defaultManager] removeItemAtPath:outputURL.path error:nil];
+      report(nil);
+    }];
+}
 @end
 
 #pragma mark - External C Functions (外部 C 函数)
